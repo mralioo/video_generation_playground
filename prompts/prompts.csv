@@ -1,0 +1,11 @@
+id,image_path,prompt,model,duration,priority
+001,,photorealistic wide shot ancient Rome forum at sunrise golden light slow camera pan cinematic 4K,seedance-v1.5-fast,6,normal
+002,,Julius Caesar walking through Roman senate chamber surrounded by senators dramatic torchlight cinematic,kling-fast,5,hero
+003,,ancient Greek warships at sea stormy sky crashing waves epic battle formation realistic,hailuo,6,normal
+004,,medieval Islamic scholar in grand library Baghdad manuscripts scrolls warm candlelight cinematic,seedance-v1.5-fast,6,normal
+005,,Silk Road merchant caravan at sunset desert dunes camel silhouettes vast landscape cinematic,ltx-video,6,normal
+006,,Socrates teaching students in Athens courtyard dappled sunlight philosophical discussion realistic,seedance-v1.5-fast,6,normal
+007,,ancient Egyptian temple interior hieroglyphs torch flames flickering priests ceremony 4K,wan-2.2,6,normal
+008,,Roman Colosseum interior crowd roaring gladiator arena dust and light realistic epic,hailuo,6,hero
+009,,ancient Chinese emperor throne room ceremony golden light silk banners officials bowing,seedance-v1.5-fast,6,normal
+010,,Aristotle manuscript writing candlelight dark study books scrolls close up cinematic,kling-fast,5,hero

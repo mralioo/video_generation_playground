@@ -1,0 +1,32 @@
+# secrets
+.env
+
+# python
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+
+# generated outputs
+raw_clips/
+approved/
+exports/
+logs/
+keyframes/
+text_cards/
+audio/
+prompts_arabic/
+
+# editor / OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*~
+
+# claude internals
+.claude/

@@ -1,0 +1,14 @@
+fal-client
+replicate
+google-cloud-aiplatform
+google-generativeai
+google-genai
+requests
+python-dotenv
+Pillow
+moviepy
+tqdm
+pandas
+rich
+httpx
+aiohttp
