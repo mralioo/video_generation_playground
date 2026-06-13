@@ -38,44 +38,7 @@ except ImportError:
     print("pip install fal-client httpx")
     sys.exit(1)
 
-# ---------------------------------------------------------------------------
-# Model registry — UPDATE ENDPOINT IDS at https://fal.ai/models before a run
-# ---------------------------------------------------------------------------
-MODELS = {
-    "seedance-v1.5-fast": {
-        "endpoint_i2v": "bytedance/seedance-1.5/fast/image-to-video",
-        "endpoint_t2v": "bytedance/seedance-1.5/fast/text-to-video",
-        "cost_per_sec": 0.022,
-        "supports_negative": False,   # Seedance: phrase exclusions positively
-        "supports_refs": False,
-        "duration_type": int,
-    },
-    "seedance-v2-ref": {
-        "endpoint_i2v": "bytedance/seedance-2.0/fast/image-to-video",
-        "endpoint_ref": "bytedance/seedance-2.0/fast/reference-to-video",
-        "endpoint_t2v": "bytedance/seedance-2.0/fast/text-to-video",
-        "cost_per_sec": 0.242,
-        "supports_negative": False,
-        "supports_refs": True,        # up to 9 image_urls + 3 video_urls
-        "duration_type": str,
-    },
-    "kling-fast": {
-        "endpoint_i2v": "fal-ai/kling-video/v2.6/pro/image-to-video",
-        "endpoint_t2v": "fal-ai/kling-video/v2.6/pro/text-to-video",
-        "cost_per_sec": 0.112,
-        "supports_negative": True,
-        "supports_refs": False,
-        "duration_type": str,
-    },
-    "veo-3.1": {
-        "endpoint_i2v": "fal-ai/veo3.1/image-to-video",
-        "endpoint_t2v": "fal-ai/veo3.1/text-to-video",
-        "cost_per_sec": 0.030,
-        "supports_negative": True,
-        "supports_refs": False,
-        "duration_type": str,
-    },
-}
+from pipeline.models import VIDEO_MODELS as MODELS  # noqa: E402
 
 OUT_DIR = Path("raw_clips")
 LOG_DIR = Path("logs")
@@ -178,6 +141,10 @@ def generate_scene(row: dict, global_refs: dict, retries: int = 2) -> dict:
     else:
         endpoint = spec["endpoint_t2v"]
 
+    # Model-specific extra parameters (e.g. resolution for Wan 2.2)
+    if spec.get("extra_args"):
+        args.update(spec["extra_args"])
+
     # ---- Generate with retries ---------------------------------------------
     cost = round(spec["cost_per_sec"] * int(row.get("duration", 8)), 4)
     last_err = None
@@ -204,7 +171,7 @@ def generate_scene(row: dict, global_refs: dict, retries: int = 2) -> dict:
 # ---------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--csv", default="hijra_prompts.csv")
+    ap.add_argument("--csv", default="prompts/hijra_prompts.csv")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--pilot", action="store_true", help="first 10 scenes only")
     ap.add_argument("--only", help="comma-separated scene ids, e.g. 058,060")

@@ -18,6 +18,16 @@ Typical run:
 import argparse
 import csv
 import hashlib
+import os
+import sys
+from pathlib import Path as _Path
+sys.path.insert(0, str(_Path(__file__).parent.parent))
+try:
+    from dotenv import load_dotenv
+    load_dotenv(_Path(__file__).parent.parent / ".env")
+except ImportError:
+    pass
+# Also honour FAL_KEY already in environment (export FAL_KEY=... also works)
 import json
 import subprocess
 import sys

@@ -1,75 +1,49 @@
 #!/usr/bin/env bash
-# Quick-start menu for the Hijra audiobook video pipeline.
-# Run from /home/alioo/Desktop/hijra_project/
+# Hijra Video Pipeline — quick launcher
+# Usage: ./run.sh <command> [args…]
 set -e
+cd "$(dirname "$0")"
+source venv/bin/activate 2>/dev/null || true
 
-PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
-cd "$PROJECT_DIR"
-
-# Activate venv if present
-if [ -d "venv" ]; then
-  source venv/bin/activate
-fi
-
-echo "=== Hijra Audiobook Video Pipeline ==="
-echo ""
-echo "1) Dry run        — cost estimate, no API calls"
-echo "2) Pilot          — generate first 10 clips"
-echo "3) Full batch     — generate ALL clips"
-echo "4) Load Arabic prompts from prompts_arabic/"
-echo "5) Review clips   — approve keepers"
-echo "6) Assemble final — FFmpeg → exports/final_1080p.mp4"
-echo "7) Playground     — test single clip interactively"
-echo ""
-read -rp "Choose [1-7]: " choice
-
-case "$choice" in
-  1)
-    python batch_pipeline.py --prompts prompts/prompts.csv --dry-run
+case "${1:-help}" in
+  app|dashboard)
+    streamlit run app.py
     ;;
-  2)
-    python batch_pipeline.py --prompts prompts/prompts.csv --pilot
+  keyframes)
+    shift; python generate_keyframes.py "$@"
     ;;
-  3)
-    python batch_pipeline.py --prompts prompts/prompts.csv
+  batch)
+    shift; python generate_hijra.py "$@"
     ;;
-  4)
-    read -rp "Translate Arabic to English via Gemini? [y/N]: " trans
-    if [ "$trans" = "y" ]; then
-      python load_arabic_prompts.py --folder prompts_arabic/ --translate
-    else
-      python load_arabic_prompts.py --folder prompts_arabic/
-    fi
-    echo "Done — review prompts/prompts.csv before generating."
+  test)
+    shift; python model_test.py "$@"
     ;;
-  5)
-    echo "Reviewing clips in raw_clips/ — y to keep, n to skip."
-    shopt -s globstar nullglob
-    for f in raw_clips/**/*.mp4; do
-      echo ""
-      echo ">>> $f"
-      ffplay -autoexit "$f" 2>/dev/null
-      read -rp "Keep? [y/N]: " k
-      if [ "$k" = "y" ]; then
-        cp "$f" approved/
-        echo "  Copied to approved/"
-      fi
-    done
-    count=$(ls approved/*.mp4 2>/dev/null | wc -l)
-    echo "Review done. $count clip(s) approved."
+  export)
+    shift; python resolve_export.py "$@"
     ;;
-  6)
-    python assemble.py \
-      --approved approved/ \
-      --narration audio/narration.wav \
-      --music audio/bg_music.mp3 \
-      --output exports/final_1080p.mp4
+  assemble)
+    shift; python assemble.py "$@"
     ;;
-  7)
-    python playground.py
-    ;;
-  *)
-    echo "Invalid choice."
-    exit 1
+  help|*)
+    echo "Hijra Video Pipeline"
+    echo ""
+    echo "Usage: ./run.sh <command> [options]"
+    echo ""
+    echo "Commands:"
+    echo "  app           Launch the Streamlit dashboard"
+    echo "  keyframes     Generate FLUX still candidates (--scene 008 --dry-run)"
+    echo "  batch         CLI batch runner for all scenes (--dry-run --pilot)"
+    echo "  test          Model comparison on scene 008 (--dry-run)"
+    echo "  export        Generate DaVinci Resolve EDL/FCPXML (--approved approved/)"
+    echo "  assemble      FFmpeg final assembly (--narration audio/narration.wav)"
+    echo ""
+    echo "Examples:"
+    echo "  ./run.sh app"
+    echo "  ./run.sh keyframes --scene 008 --dry-run"
+    echo "  ./run.sh keyframes --scene 008"
+    echo "  ./run.sh keyframes --select 008 2"
+    echo "  ./run.sh test --dry-run"
+    echo "  ./run.sh batch --dry-run"
+    echo "  ./run.sh batch --pilot"
     ;;
 esac
