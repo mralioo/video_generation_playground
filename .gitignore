@@ -31,3 +31,5 @@ prompts_arabic/
 
 # claude internals
 .claude/
+
+.venv

@@ -6,9 +6,9 @@ Generates timeline files from a list of approved clip dicts.
 
 Each clip dict:
     {
-        "scene_id":   "008",
+        "scene_id":   "S001P001",
         "scene_ar":   "الكعبة ليلاً",
-        "clip_path":  "/abs/path/approved/008.mp4",  # must be absolute
+        "clip_path":  "/abs/path/approved/S001/S001P001.mp4",  # must be absolute
         "duration_s": 8,
         "model":      "seedance-2.0-ref",
         "prompt":     "Wide shot of the Kaaba...",
@@ -28,6 +28,8 @@ from datetime import datetime
 from pathlib import Path
 from xml.dom import minidom
 from xml.etree import ElementTree as ET
+
+from pipeline.paths import seq_id_of  # noqa: E402
 
 
 # ─── Timecode helpers ────────────────────────────────────────────────────────
@@ -205,16 +207,16 @@ def _collect_clips_from_approved(approved_dir: Path, raw_clips_dir: Path,
     if csv_path.exists():
         with open(csv_path, encoding="utf-8") as f:
             for row in _csv.DictReader(f):
-                rows[row["id"].zfill(3)] = row
+                rows[row["id"]] = row
 
     clips = []
-    for mp4 in sorted(approved_dir.glob("*.mp4")):
-        sid = mp4.stem.zfill(3)
+    for mp4 in sorted(approved_dir.glob("*/*.mp4")):
+        sid = mp4.stem
         csv_row = rows.get(sid, {})
 
         # Try to find matching metadata JSON
         meta = {}
-        meta_dir = raw_clips_dir / sid
+        meta_dir = raw_clips_dir / seq_id_of(sid) / sid
         if meta_dir.exists():
             jsons = sorted(meta_dir.glob("*.json"), reverse=True)
             for jf in jsons:

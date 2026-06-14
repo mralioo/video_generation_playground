@@ -24,6 +24,15 @@ case "${1:-help}" in
   assemble)
     shift; python assemble.py "$@"
     ;;
+  migrate)
+    shift; python migrate_csv_to_json.py "$@"
+    ;;
+  export-csv)
+    shift; python migrate_csv_to_json.py --export-csv-only "$@"
+    ;;
+  compliance)
+    shift; python compliance_check.py "${@:-prompts/hijra_prompts.csv}"
+    ;;
   help|*)
     echo "Hijra Video Pipeline"
     echo ""
@@ -36,6 +45,9 @@ case "${1:-help}" in
     echo "  test          Model comparison on scene 008 (--dry-run)"
     echo "  export        Generate DaVinci Resolve EDL/FCPXML (--approved approved/)"
     echo "  assemble      FFmpeg final assembly (--narration audio/narration.wav)"
+    echo "  migrate       Migrate prompts/hijra_prompts.csv -> hijra_project.json"
+    echo "  export-csv    Export hijra_project.json -> flat CSV (cascade-resolved prompts)"
+    echo "  compliance    Scan a CSV for respect-rule violations (default: prompts/hijra_prompts.csv)"
     echo ""
     echo "Examples:"
     echo "  ./run.sh app"
@@ -45,5 +57,8 @@ case "${1:-help}" in
     echo "  ./run.sh test --dry-run"
     echo "  ./run.sh batch --dry-run"
     echo "  ./run.sh batch --pilot"
+    echo "  ./run.sh migrate"
+    echo "  ./run.sh export-csv prompts/hijra_prompts_exported.csv"
+    echo "  ./run.sh compliance"
     ;;
 esac

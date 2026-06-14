@@ -7,19 +7,19 @@ N candidates via fal.ai FLUX. You review them and pick the best one before
 animating with Seedance 2.0.
 
 Workflow:
-  1. python generate_keyframes.py --scene 008 --dry-run   # check cost
-  2. python generate_keyframes.py --scene 008             # generate 4 stills
-  3. python generate_keyframes.py --review 008            # open in image viewer
-  4. python generate_keyframes.py --select 008 2          # promote candidate 2
-  5. python generate_hijra.py --csv prompts/hijra_prompts.csv --only 008
+  1. python generate_keyframes.py --scene S001P001 --dry-run   # check cost
+  2. python generate_keyframes.py --scene S001P001             # generate 4 stills
+  3. python generate_keyframes.py --review S001P001            # open in image viewer
+  4. python generate_keyframes.py --select S001P001 2          # promote candidate 2
+  5. python generate_hijra.py --csv prompts/hijra_prompts.csv --only S001P001
 
 Usage:
-  python generate_keyframes.py --scene 008
-  python generate_keyframes.py --scenes 001,008,060
+  python generate_keyframes.py --scene S001P001
+  python generate_keyframes.py --scenes S001P001,S001P002,S015P003
   python generate_keyframes.py --pilot                    # first 10 scenes
   python generate_keyframes.py --all                      # all 70 (asks confirm)
-  python generate_keyframes.py --review 008
-  python generate_keyframes.py --select 008 3             # pick candidate 3
+  python generate_keyframes.py --review S001P001
+  python generate_keyframes.py --select S001P001 3             # pick candidate 3
   python generate_keyframes.py --dry-run --all            # cost estimate
 """
 
@@ -48,6 +48,7 @@ load_dotenv()
 console = Console()
 
 from pipeline.models import IMG_MODELS  # noqa: E402
+from pipeline.paths import keyframe_candidates_dir, keyframe_path  # noqa: E402
 
 # flux-ultra not in the shared registry (dashboard doesn't expose it); add locally
 IMG_MODELS = {
@@ -60,7 +61,6 @@ IMG_MODELS = {
     },
 }
 
-KEYFRAMES_DIR = Path("keyframes")
 CSV_DEFAULT   = "prompts/hijra_prompts.csv"
 N_CANDIDATES  = 4    # images per scene
 
@@ -158,7 +158,7 @@ def update_csv_image_path(csv_path: str, scene_id: str, image_path: str):
     rows = load_csv(csv_path)
     fieldnames = list(rows[0].keys())
     for r in rows:
-        if r["id"].zfill(3) == scene_id.zfill(3):
+        if r["id"] == scene_id:
             r["image_path"] = image_path
     with open(csv_path, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=fieldnames)
@@ -171,7 +171,7 @@ def update_csv_image_path(csv_path: str, scene_id: str, image_path: str):
 # ---------------------------------------------------------------------------
 
 def generate_scene(row: dict, model_key: str, n: int, dry_run: bool) -> bool:
-    scene_id = row["id"].zfill(3)
+    scene_id = row["id"]
     cost = IMG_MODELS[model_key]["cost"] * n
     still_prompt = video_to_still_prompt(
         row.get("prompt", ""), row.get("respect_lock", "no")
@@ -185,7 +185,7 @@ def generate_scene(row: dict, model_key: str, n: int, dry_run: bool) -> bool:
     if dry_run:
         return True
 
-    out_dir = KEYFRAMES_DIR / scene_id
+    out_dir = keyframe_candidates_dir(scene_id)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     try:
@@ -211,8 +211,7 @@ def generate_scene(row: dict, model_key: str, n: int, dry_run: bool) -> bool:
 
 def review_scene(scene_id: str):
     """Open the candidates folder in the system image viewer."""
-    scene_id = scene_id.zfill(3)
-    d = KEYFRAMES_DIR / scene_id
+    d = keyframe_candidates_dir(scene_id)
     if not d.exists() or not list(d.glob("*.png")):
         console.print(f"[red]No candidates found in {d}/[/red]")
         return
@@ -233,10 +232,9 @@ def review_scene(scene_id: str):
 
 
 def select_candidate(scene_id: str, candidate_num: int, csv_path: str):
-    """Copy candidate N to keyframes/<scene_id>.png and update CSV."""
-    scene_id = scene_id.zfill(3)
-    src = KEYFRAMES_DIR / scene_id / f"{candidate_num:02d}.png"
-    dst = KEYFRAMES_DIR / f"{scene_id}.png"
+    """Copy candidate N to keyframes/<seq_id>/<scene_id>.png and update CSV."""
+    src = keyframe_candidates_dir(scene_id) / f"{candidate_num:02d}.png"
+    dst = keyframe_path(scene_id)
 
     if not src.exists():
         console.print(f"[red]Not found: {src}[/red]")
@@ -256,16 +254,16 @@ def select_candidate(scene_id: str, candidate_num: int, csv_path: str):
 
 def main():
     ap = argparse.ArgumentParser(formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("--scene",      help="Single scene id, e.g. 008")
-    ap.add_argument("--scenes",     help="Comma-separated scene ids, e.g. 001,008,060")
+    ap.add_argument("--scene",      help="Single plan id, e.g. S001P001")
+    ap.add_argument("--scenes",     help="Comma-separated plan ids, e.g. S001P001,S001P002")
     ap.add_argument("--pilot",      action="store_true", help="First 10 scenes")
     ap.add_argument("--all",        action="store_true", help="All 70 scenes")
     ap.add_argument("--model",      default="flux-schnell",
                     choices=list(IMG_MODELS.keys()), help="Image model (default: flux-schnell)")
     ap.add_argument("--candidates", type=int, default=N_CANDIDATES,
                     help=f"Images per scene (default: {N_CANDIDATES})")
-    ap.add_argument("--review",     metavar="SCENE_ID", help="Open candidates in image viewer")
-    ap.add_argument("--select",     nargs=2, metavar=("SCENE_ID", "N"),
+    ap.add_argument("--review",     metavar="PLAN_ID", help="Open candidates in image viewer")
+    ap.add_argument("--select",     nargs=2, metavar=("PLAN_ID", "N"),
                     help="Promote candidate N to final keyframe and update CSV")
     ap.add_argument("--csv",        default=CSV_DEFAULT)
     ap.add_argument("--dry-run",    action="store_true")
@@ -289,10 +287,10 @@ def main():
     # ---- Build scene list ---------------------------------------------------
     rows = load_csv(args.csv)
     if args.scene:
-        rows = [r for r in rows if r["id"].zfill(3) == args.scene.zfill(3)]
+        rows = [r for r in rows if r["id"] == args.scene]
     elif args.scenes:
-        wanted = {s.strip().zfill(3) for s in args.scenes.split(",")}
-        rows = [r for r in rows if r["id"].zfill(3) in wanted]
+        wanted = {s.strip() for s in args.scenes.split(",")}
+        rows = [r for r in rows if r["id"] in wanted]
     elif args.pilot:
         rows = rows[:10]
     elif args.all:
@@ -308,7 +306,7 @@ def main():
     total_cost  = round(cps * n * len(rows), 3)
     already_done = sum(
         1 for r in rows
-        if (KEYFRAMES_DIR / r["id"].zfill(3) / f"{n:02d}.png").exists()
+        if (keyframe_candidates_dir(r["id"]) / f"{n:02d}.png").exists()
     )
 
     console.print(Panel(
@@ -340,9 +338,9 @@ def main():
     ok = fail = 0
     t0 = time.time()
     for i, row in enumerate(rows, 1):
-        scene_id = row["id"].zfill(3)
+        scene_id = row["id"]
         # Skip if all candidates already exist
-        existing = list((KEYFRAMES_DIR / scene_id).glob("*.png"))
+        existing = list(keyframe_candidates_dir(scene_id).glob("*.png"))
         if len(existing) >= n:
             console.print(f"\n[dim]{scene_id} — {len(existing)} candidates already exist, skipping.[/dim]")
             ok += 1

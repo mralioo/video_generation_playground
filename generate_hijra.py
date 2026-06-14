@@ -5,12 +5,18 @@ Hijra Video Generator — fal.ai
 Reads hijra_prompts.csv and generates all scene clips via fal.ai.
 
 Key features beyond the base pipeline:
-  - respect_lock enforcement: locked scenes REQUIRE an approved keyframe
-    (image-to-video only) — the script refuses to run them as text-to-video.
+  - I2V-only canonical pipeline (default): every scene REQUIRES an approved
+    keyframe (image-to-video). Text-to-video is refused unless --allow-t2v is
+    passed, and respect_lock=yes scenes NEVER allow t2v regardless.
+    See pipeline/compliance.py (compass_artifact strategy doc §D).
+  - Deterministic compliance gate: every prompt is scanned by
+    pipeline.compliance.check_compliance() before generation; violations
+    skip the scene (logged, batch continues).
   - Seedance 2.0 reference-to-video support: pass curated reference
     images/videos per scene via the ref_urls CSV column or --global-refs.
   - negative_prompt passthrough for models that support it (Kling, Veo);
-    silently dropped for Seedance (which doesn't use negative prompts).
+    falls back to the model's default_negative_prompt if the CSV doesn't
+    supply one (e.g. Kling's "blur, distort, and low quality").
   - Cost preview + confirmation, pilot mode, JSONL logging, retries.
 
 Usage:
@@ -18,8 +24,9 @@ Usage:
   python generate_hijra.py --csv hijra_prompts.csv --dry-run
   python generate_hijra.py --csv hijra_prompts.csv --pilot
   python generate_hijra.py --csv hijra_prompts.csv
-  python generate_hijra.py --csv hijra_prompts.csv --only 058,060,061
+  python generate_hijra.py --csv hijra_prompts.csv --only S015P002,S016P001
   python generate_hijra.py --csv hijra_prompts.csv --global-refs refs.txt
+  python generate_hijra.py --csv hijra_prompts.csv --allow-t2v   # non-canonical testing only
 """
 
 import argparse
@@ -38,9 +45,14 @@ except ImportError:
     print("pip install fal-client httpx")
     sys.exit(1)
 
+from pipeline.compliance import (  # noqa: E402
+    ComplianceError,
+    assert_keyframe_required,
+    check_compliance,
+)
 from pipeline.models import VIDEO_MODELS as MODELS  # noqa: E402
+from pipeline.paths import raw_clips_dir  # noqa: E402
 
-OUT_DIR = Path("raw_clips")
 LOG_DIR = Path("logs")
 
 
@@ -76,7 +88,7 @@ def load_global_refs(path: str | None) -> dict:
     return refs
 
 
-def generate_scene(row: dict, global_refs: dict, retries: int = 2) -> dict:
+def generate_scene(row: dict, global_refs: dict, allow_t2v: bool = False, retries: int = 2) -> dict:
     model_key = row["model"].strip()
     spec = MODELS.get(model_key)
     if not spec:
@@ -85,20 +97,38 @@ def generate_scene(row: dict, global_refs: dict, retries: int = 2) -> dict:
     duration = spec["duration_type"](int(row.get("duration", 8)))
     keyframe_url = upload_if_local(row.get("image_path", "").strip())
     respect_locked = row.get("respect_lock", "no").strip().lower() == "yes"
+    prompt = row["prompt"].strip()
 
-    # ---- RESPECT LOCK ENFORCEMENT -----------------------------------------
-    if respect_locked and not keyframe_url:
+    # ---- RESPECT LOCK ENFORCEMENT (hard gate, never bypassable) -----------
+    try:
+        assert_keyframe_required(respect_locked, keyframe_url)
+    except ComplianceError as e:
+        return {"success": False, "id": row["id"], "error": str(e)}
+
+    # ---- I2V-ONLY CANONICAL PIPELINE (default) -----------------------------
+    # The only video entry point takes an image_url. Text-to-video is refused
+    # unless --allow-t2v is passed (logged as non-canonical / testing only).
+    if not keyframe_url and not allow_t2v:
         return {
             "success": False, "id": row["id"],
-            "error": "RESPECT_LOCK: scene requires an approved keyframe "
-                     "(image-to-video). Generate + review the still first. "
-                     "Refusing text-to-video for this scene.",
+            "error": "I2V_ONLY: no approved keyframe and --allow-t2v not set. "
+                     "Refusing text-to-video (canonical pipeline is "
+                     "keyframe-first). Generate a keyframe first, or pass "
+                     "--allow-t2v for non-canonical testing.",
+        }
+
+    # ---- COMPLIANCE GATE (deterministic, regardless of who wrote the prompt) -
+    compliance = check_compliance(prompt, respect_locked)
+    if not compliance.ok:
+        return {
+            "success": False, "id": row["id"],
+            "error": f"COMPLIANCE: {'; '.join(compliance.violations)}",
         }
 
     # ---- Build arguments ----------------------------------------------------
-    args = {"prompt": row["prompt"].strip(), "duration": duration}
+    args = {"prompt": prompt, "duration": duration}
 
-    neg = row.get("negative_prompt", "").strip()
+    neg = row.get("negative_prompt", "").strip() or (spec.get("default_negative_prompt") or "")
     if neg and spec["supports_negative"]:
         args["negative_prompt"] = neg
     # Seedance: no negative prompts — exclusions are already phrased
@@ -152,9 +182,10 @@ def generate_scene(row: dict, global_refs: dict, retries: int = 2) -> dict:
         try:
             result = fal_client.subscribe(endpoint, arguments=args)
             video_url = result["video"]["url"]
-            sub = "hero" if row.get("priority", "").strip() == "hero" else "broll"
-            out_path = OUT_DIR / sub / f"{row['id']}.mp4"
-            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_dir = raw_clips_dir(row["id"])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+            out_path = out_dir / f"{row['id']}_{model_key}_{ts}.mp4"
             with open(out_path, "wb") as f:
                 f.write(httpx.get(video_url, timeout=300).content)
             return {"success": True, "id": row["id"], "endpoint": endpoint,
@@ -174,8 +205,11 @@ def main():
     ap.add_argument("--csv", default="prompts/hijra_prompts.csv")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--pilot", action="store_true", help="first 10 scenes only")
-    ap.add_argument("--only", help="comma-separated scene ids, e.g. 058,060")
+    ap.add_argument("--only", help="comma-separated plan ids, e.g. S015P002,S016P001")
     ap.add_argument("--global-refs", help="refs.txt with curated image:/video: lines")
+    ap.add_argument("--allow-t2v", action="store_true",
+                    help="Allow text-to-video for non-respect_lock scenes missing a "
+                         "keyframe (non-canonical, testing only)")
     args = ap.parse_args()
 
     if not os.getenv("FAL_KEY") and not args.dry_run:
@@ -186,28 +220,35 @@ def main():
         rows = list(csv.DictReader(f))
 
     if args.only:
-        wanted = {x.strip().zfill(3) for x in args.only.split(",")}
-        rows = [r for r in rows if r["id"].zfill(3) in wanted]
+        wanted = {x.strip() for x in args.only.split(",")}
+        rows = [r for r in rows if r["id"] in wanted]
     if args.pilot:
         rows = rows[:10]
 
     # Cost preview
     total = 0.0
     locked_missing = []
+    keyframe_missing = []
     for r in rows:
         spec = MODELS.get(r["model"].strip())
         if spec:
             total += spec["cost_per_sec"] * int(r.get("duration", 8))
-        if r.get("respect_lock", "").strip().lower() == "yes":
-            kp = r.get("image_path", "").strip()
-            if not kp or (not kp.startswith("http") and not Path(kp).exists()):
-                locked_missing.append(r["id"])
+        kp = r.get("image_path", "").strip()
+        has_keyframe = bool(kp) and (kp.startswith("http") or Path(kp).exists())
+        if r.get("respect_lock", "").strip().lower() == "yes" and not has_keyframe:
+            locked_missing.append(r["id"])
+        if not has_keyframe:
+            keyframe_missing.append(r["id"])
 
     print(f"\nScenes: {len(rows)}   Estimated cost: ${total:.2f}")
     if locked_missing:
         print(f"\n⚠ RESPECT-LOCKED scenes missing approved keyframes "
               f"({len(locked_missing)}): {', '.join(locked_missing)}")
-        print("  These will be SKIPPED until keyframes exist at the CSV paths.")
+        print("  These will ALWAYS be SKIPPED until keyframes exist (never t2v).")
+    if keyframe_missing and not args.allow_t2v:
+        print(f"\n⚠ I2V-ONLY (default): {len(keyframe_missing)} scene(s) have no "
+              f"keyframe and will be SKIPPED: {', '.join(keyframe_missing)}")
+        print("  Generate keyframes first, or pass --allow-t2v for non-canonical testing.")
     if args.dry_run:
         return
 
@@ -223,7 +264,7 @@ def main():
     for i, row in enumerate(rows, 1):
         print(f"[{i}/{len(rows)}] {row['id']} {row.get('scene_ar','')[:40]} "
               f"({row['model']}) ...", end=" ", flush=True)
-        res = generate_scene(row, global_refs)
+        res = generate_scene(row, global_refs, allow_t2v=args.allow_t2v)
         with open(log_path, "a") as lf:
             lf.write(json.dumps(res, ensure_ascii=False) + "\n")
         if res["success"]:

@@ -3,96 +3,175 @@ pipeline/models.py — single source of truth for all model registries.
 
 Imported by app.py, generate_keyframes.py, generate_hijra.py, model_test.py.
 To add a new model: add one entry here; all scripts pick it up automatically.
+
+Registry audit (2026-06-14): corrected against
+compass_artifact_wf-b760a44d-e5d7-4ef3-8fd0-a9939c0884b1_text_markdown.md
+(fal.ai endpoints/prices verified June 2026). Two findings fixed here:
+  - "seedance-v1.5-fast" pointed at a non-existent fal endpoint at the
+    wrong price ($0.022/s) — corrected to the real cheap I2V workhorse
+    `fal-ai/bytedance/seedance/v1/pro/fast/image-to-video` (~$0.0486/s).
+  - "veo-3.1" was priced at $0.030/s, ~6.7x too cheap — corrected to the
+    doc-verified $0.20/s (no audio) / $0.40/s (with audio).
+See IMPLEMENTATION_REPORT.md for the full before/after table.
 """
 
 # ─── Video generation models (fal.ai) ────────────────────────────────────────
 #
 # Field reference:
-#   endpoint_i2v      fal endpoint for image-to-video
-#   endpoint_t2v      fal endpoint for text-to-video
-#   endpoint_ref      fal endpoint for reference-to-video (None if unsupported)
-#   cost_per_sec      USD per second of generated video
-#   supports_refs     True = accepts up to 9 image_urls for style conditioning
-#   supports_negative True = accepts negative_prompt parameter
-#   duration_type     int | str  — type the duration arg must be cast to
-#   max_duration      maximum seconds this model accepts
-#   extra_args        additional API args merged in automatically (or None)
-#   note              one-line "best for" label used in cost tables
+#   endpoint_i2v       fal endpoint for image-to-video
+#   endpoint_t2v       fal endpoint for text-to-video
+#   endpoint_ref       fal endpoint for reference-to-video (None if unsupported)
+#   endpoint_firstlast fal endpoint for first/last-frame-to-video (None if unsupported)
+#   cost_per_sec       USD per second of generated video (no-audio baseline)
+#   audio_cost_per_sec USD per second when native audio is generated (None if n/a)
+#   supports_refs      True = accepts up to `max_refs` image_urls for style conditioning
+#   max_refs           max reference images accepted (0 if supports_refs is False)
+#   max_videos         max reference videos accepted (0 if unsupported)
+#   supports_negative  True = accepts negative_prompt parameter
+#   default_negative_prompt  fallback negative_prompt when CSV doesn't supply one
+#   supports_end_frame True = accepts an end_image_url / last-frame argument
+#   duration_type      int | str  — type the duration arg must be cast to
+#   max_duration       maximum seconds this model accepts
+#   extra_args         additional API args merged in automatically (or None)
+#   note               one-line "best for" label used in cost tables
 
 VIDEO_MODELS: dict[str, dict] = {
     "seedance-v1.5-fast": {
-        "label":             "Seedance 1.5 Fast  ($0.022/s)",
-        "endpoint_i2v":      "bytedance/seedance-1.5/fast/image-to-video",
-        "endpoint_t2v":      "bytedance/seedance-1.5/fast/text-to-video",
+        "label":             "Seedance 1 Pro Fast  ($0.0486/s, ~$0.243/5s)",
+        # Corrected: bytedance/seedance-1.5/fast/image-to-video does not exist.
+        "endpoint_i2v":      "fal-ai/bytedance/seedance/v1/pro/fast/image-to-video",
+        # t2v sibling endpoint is unverified (not in fal.ai audit) — best-guess
+        # symmetric name, kept only as a fallback if a row has no keyframe.
+        "endpoint_t2v":      "fal-ai/bytedance/seedance/v1/pro/fast/text-to-video",
         "endpoint_ref":      None,
-        "cost_per_sec":      0.022,
+        "endpoint_firstlast": None,
+        "cost_per_sec":      0.0486,
+        "audio_cost_per_sec": None,
         "supports_refs":     False,
+        "max_refs":          0,
+        "max_videos":        0,
         "supports_negative": False,
+        "default_negative_prompt": None,
+        "supports_end_frame": False,
         "duration_type":     int,
         "max_duration":      8,
         "extra_args":        None,
-        "note":              "Default workhorse — all Tier A & C",
+        "note":              "Cheapest I2V workhorse — corrected endpoint/price (was non-existent seedance-1.5/fast)",
+    },
+    "seedance-v1.5-pro": {
+        "label":             "Seedance 1.5 Pro  ($0.052/s, end-frame + audio)",
+        "endpoint_i2v":      "fal-ai/bytedance/seedance/v1.5/pro/image-to-video",
+        # t2v sibling endpoint is unverified — best-guess symmetric name.
+        "endpoint_t2v":      "fal-ai/bytedance/seedance/v1.5/pro/text-to-video",
+        "endpoint_ref":      None,
+        "endpoint_firstlast": None,
+        "cost_per_sec":      0.052,
+        "audio_cost_per_sec": 0.052,
+        "supports_refs":     False,
+        "max_refs":          0,
+        "max_videos":        0,
+        "supports_negative": False,
+        "default_negative_prompt": None,
+        "supports_end_frame": True,
+        "duration_type":     str,
+        "max_duration":      8,
+        "extra_args":        None,
+        "note":              "Primary I2V — hero/normal scenes needing end-frame control + native audio (720p max)",
     },
     "seedance-v2-ref": {
-        "label":             "Seedance 2.0 + Refs  ($0.242/s)",
+        "label":             "Seedance 2.0 + Refs  ($0.2419/s)",
         "endpoint_i2v":      "bytedance/seedance-2.0/fast/image-to-video",
         "endpoint_t2v":      "bytedance/seedance-2.0/fast/text-to-video",
         "endpoint_ref":      "bytedance/seedance-2.0/fast/reference-to-video",
-        "cost_per_sec":      0.242,
+        "endpoint_firstlast": None,
+        "cost_per_sec":      0.2419,
+        "audio_cost_per_sec": 0.2419,
         "supports_refs":     True,
+        "max_refs":          9,
+        "max_videos":        3,
         "supports_negative": False,
+        "default_negative_prompt": None,
+        "supports_end_frame": False,
         "duration_type":     str,
         "max_duration":      10,
         "extra_args":        None,
-        "note":              "Hero scenes — up to 9 style-ref images",
+        "note":              "Hero scenes — up to 9 style-ref images + 3 ref videos (≤12 files total)",
     },
     "seedance-v2-norefs": {
-        "label":             "Seedance 2.0 no refs  ($0.242/s)",
+        "label":             "Seedance 2.0 no refs  ($0.2419/s)",
         "endpoint_i2v":      "bytedance/seedance-2.0/fast/image-to-video",
         "endpoint_t2v":      "bytedance/seedance-2.0/fast/text-to-video",
         "endpoint_ref":      None,
-        "cost_per_sec":      0.242,
+        "endpoint_firstlast": None,
+        "cost_per_sec":      0.2419,
+        "audio_cost_per_sec": 0.2419,
         "supports_refs":     False,
+        "max_refs":          0,
+        "max_videos":        0,
         "supports_negative": False,
+        "default_negative_prompt": None,
+        "supports_end_frame": False,
         "duration_type":     str,
         "max_duration":      10,
         "extra_args":        None,
         "note":              "Quality baseline (ablation, no refs)",
     },
     "kling-fast": {
-        "label":             "Kling v2.6 Pro  ($0.112/s)",
-        "endpoint_i2v":      "fal-ai/kling-video/v2.6/pro/image-to-video",
-        "endpoint_t2v":      "fal-ai/kling-video/v2.6/pro/text-to-video",
+        "label":             "Kling v3 Pro  ($0.112/s, $0.168/s w/ audio)",
+        # Corrected: bumped from v2.6 to v3 per fal.ai registry audit.
+        "endpoint_i2v":      "fal-ai/kling-video/v3/pro/image-to-video",
+        "endpoint_t2v":      "fal-ai/kling-video/v3/pro/text-to-video",
         "endpoint_ref":      None,
+        "endpoint_firstlast": None,
         "cost_per_sec":      0.112,
+        "audio_cost_per_sec": 0.168,
         "supports_refs":     False,
+        "max_refs":          0,
+        "max_videos":        0,
         "supports_negative": True,
+        "default_negative_prompt": "blur, distort, and low quality",
+        "supports_end_frame": True,
         "duration_type":     str,
         "max_duration":      10,
         "extra_args":        None,
-        "note":              "Faces & crowds — supports negative prompt",
+        "note":              "Best human-face realism & negatives — bumped v2.6→v3",
     },
     "veo-3.1": {
-        "label":             "Veo 3.1 + Audio  ($0.030/s)",
+        "label":             "Veo 3.1  ($0.20/s, $0.40/s w/ audio)",
         "endpoint_i2v":      "fal-ai/veo3.1/image-to-video",
         "endpoint_t2v":      "fal-ai/veo3.1/text-to-video",
         "endpoint_ref":      None,
-        "cost_per_sec":      0.030,
+        # Foundation for future last-frame chaining (Phase 6, not wired yet).
+        "endpoint_firstlast": "fal-ai/veo3.1/first-last-frame-to-video",
+        # Corrected: was $0.030/s (~6.7x underpriced). Doc-verified $0.20/s
+        # no-audio @720-1080p.
+        "cost_per_sec":      0.20,
+        "audio_cost_per_sec": 0.40,
         "supports_refs":     False,
+        "max_refs":          0,
+        "max_videos":        0,
         "supports_negative": True,
+        "default_negative_prompt": None,
+        "supports_end_frame": False,
         "duration_type":     str,
         "max_duration":      8,
         "extra_args":        None,
-        "note":              "Native ambient audio (scenes 21, 68, 69)",
+        "note":              "Native ambient audio (scenes 21, 68, 69) — cost corrected $0.030→$0.20/s",
     },
     "wan-v2.2": {
         "label":             "Wan 2.2 A14B  ($0.06/s @ 580p, budget)",
         "endpoint_i2v":      "fal-ai/wan/v2.2-a14b/image-to-video",
         "endpoint_t2v":      "fal-ai/wan/v2.2-a14b/text-to-video",
         "endpoint_ref":      None,
+        "endpoint_firstlast": None,
         "cost_per_sec":      0.06,
+        "audio_cost_per_sec": None,
         "supports_refs":     False,
+        "max_refs":          0,
+        "max_videos":        0,
         "supports_negative": False,
+        "default_negative_prompt": None,
+        "supports_end_frame": False,
         "duration_type":     str,
         "max_duration":      8,
         "extra_args":        {"resolution": "580p"},
@@ -103,9 +182,15 @@ VIDEO_MODELS: dict[str, dict] = {
         "endpoint_i2v":      "fal-ai/ltx-video-13b-distilled",
         "endpoint_t2v":      "fal-ai/ltx-video-13b-distilled",
         "endpoint_ref":      None,
+        "endpoint_firstlast": None,
         "cost_per_sec":      0.004,
+        "audio_cost_per_sec": None,
         "supports_refs":     False,
+        "max_refs":          0,
+        "max_videos":        0,
         "supports_negative": True,
+        "default_negative_prompt": None,
+        "supports_end_frame": False,
         "duration_type":     str,
         "max_duration":      8,
         "extra_args":        None,
