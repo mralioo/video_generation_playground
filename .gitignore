@@ -33,3 +33,6 @@ prompts_arabic/
 .claude/
 
 .venv
+exports/
+keyframes/
+logs/

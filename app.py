@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import time
+from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
@@ -28,7 +29,9 @@ try:
 except ImportError:
     FAL_AVAILABLE = False
 
+from pipeline import ai_draft as _ai_draft  # noqa: E402
 from pipeline import prompt_ai  # noqa: E402
+from pipeline.assets import assets_to_context_block, get_ref_urls, load_assets  # noqa: E402
 from pipeline.cascade import cascade_breakdown, resolve_cascade, resolve_main  # noqa: E402
 from pipeline.compliance import RESTRICTED_FIGURES, check_compliance  # noqa: E402
 from pipeline.models import VIDEO_MODELS, IMG_MODELS, MOTION_PRESETS  # noqa: E402
@@ -36,6 +39,7 @@ from pipeline.paths import (  # noqa: E402
     approved_path, keyframe_candidates_dir, keyframe_path, raw_clips_dir, seq_id_of,
 )
 from pipeline.schema import PlanPrompt, Project, Sequence  # noqa: E402
+from migrate_csv_to_json import archive_and_reset  # noqa: E402
 
 # ─── Paths ───────────────────────────────────────────────────────────────────
 ROOT        = Path(__file__).parent
@@ -49,8 +53,10 @@ REFS_PREPPED = ROOT / "refs_prepped"
 REFS_INDEX  = ROOT / "refs_index.json"
 EXPORTS     = ROOT / "exports/resolve"
 SEQ_EXPORTS = ROOT / "exports/sequences"
+EXPORTS_KF  = ROOT / "exports/keyframes"
+EXPORTS_VID = ROOT / "exports/videos"
 
-for _d in [KEYFRAMES, RAW_CLIPS, APPROVED, EXPORTS]:
+for _d in [KEYFRAMES, RAW_CLIPS, APPROVED, EXPORTS, EXPORTS_KF, EXPORTS_VID]:
     _d.mkdir(parents=True, exist_ok=True)
 
 # ─── CSV helpers ─────────────────────────────────────────────────────────────
@@ -149,6 +155,40 @@ def save_metadata(record: dict) -> Path:
     d.mkdir(parents=True, exist_ok=True)
     stem = Path(record["output_path"]).stem
     jpath = d / f"{stem}.json"
+    payload = json.dumps(record, indent=2, ensure_ascii=False)
+    jpath.write_text(payload)
+    # Mirror to exports/videos/ for cost tracking and post-review
+    exp_dir = EXPORTS_VID / seq_id_of(sid)
+    exp_dir.mkdir(parents=True, exist_ok=True)
+    (exp_dir / f"{stem}.json").write_text(payload)
+    return jpath
+
+
+def save_keyframe_export(scene_id: str, scene_ar: str, model_key: str,
+                          prompt: str, negative: str,
+                          n_requested: int, paths: list[Path]) -> Path:
+    spec = IMG_MODELS[model_key]
+    seq_id = seq_id_of(scene_id)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    record = {
+        "version": 1,
+        "type": "keyframe_batch",
+        "scene_id": scene_id,
+        "seq_id": seq_id,
+        "scene_ar": scene_ar,
+        "generated_at": datetime.now().isoformat(),
+        "model_key": model_key,
+        "model_label": spec["label"],
+        "n_requested": n_requested,
+        "n_saved": len(paths),
+        "prompt": prompt,
+        "negative_prompt": negative,
+        "cost_usd": round(spec["cost"] * len(paths), 4),
+        "candidates": [str(p.relative_to(ROOT)) for p in paths],
+    }
+    out_dir = EXPORTS_KF / seq_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    jpath = out_dir / f"{scene_id}_{model_key}_{ts}.json"
     jpath.write_text(json.dumps(record, indent=2, ensure_ascii=False))
     return jpath
 
@@ -254,18 +294,30 @@ def generate_keyframe_candidates(scene_id: str, prompt: str, negative: str,
     p += " Dramatic cinematic still frame, sharp focus, no motion blur, photorealistic."
 
     spec = IMG_MODELS[model_key]
-    args: dict = {"prompt": p, "num_images": n, **spec["params"]}
-    if negative:
+    args: dict = {"prompt": p, **spec["params"]}
+
+    # num_images param: Recraft V3 doesn't support batch — will return 1 per call
+    if "size" not in spec["params"]:  # Recraft uses "size", others use num_images
+        args["num_images"] = n
+
+    if negative and spec.get("supports_negative"):
         args["negative_prompt"] = negative
 
     result = fal_client.subscribe(spec["endpoint"], arguments=args)
 
+    # Normalise response: most fal models return {"images": [{"url": ...}]};
+    # Gemini (nano-banana) returns the same convention via fal wrapper.
+    images = result.get("images") or []
+
     out_dir = keyframe_candidates_dir(scene_id, ROOT)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = []
-    for i, img in enumerate(result.get("images", []), 1):
+    for i, img in enumerate(images, 1):
+        url = img.get("url") or img.get("image", {}).get("url", "")
+        if not url:
+            continue
         dest = out_dir / f"{i:02d}.png"
-        dest.write_bytes(httpx.get(img["url"], timeout=60).content)
+        dest.write_bytes(httpx.get(url, timeout=60).content)
         paths.append(dest)
     return paths
 
@@ -283,6 +335,8 @@ def generate_video(scene_row: dict, model_key: str, duration: int,
     spec = VIDEO_MODELS[model_key]
     sid  = scene_row["id"]
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    ref_style   = spec.get("ref_style")       # None | "image_urls" | "elements"
+    kf_param    = spec.get("keyframe_param", "image_url")
 
     # Upload starting keyframe
     keyframe_url: str | None = None
@@ -301,8 +355,9 @@ def generate_video(scene_row: dict, model_key: str, duration: int,
     # Effective refs: extra KFs first (closest to keyframe style), then CDN refs
     effective_refs = (extra_kf_urls + ref_urls) if spec["supports_refs"] else []
 
-    # Choose endpoint
-    if spec["endpoint_ref"] and effective_refs:
+    # Choose endpoint + build args based on ref_style
+    if ref_style == "image_urls" and effective_refs:
+        # Seedance-style: keyframe + refs all go into image_urls list
         endpoint = spec["endpoint_ref"]
         image_urls = ([keyframe_url] + effective_refs)[:9] if keyframe_url else effective_refs[:9]
         args: dict = {
@@ -314,10 +369,22 @@ def generate_video(scene_row: dict, model_key: str, duration: int,
             "generate_audio": False,
         }
         mode = "ref"
+    elif ref_style == "elements" and effective_refs:
+        # Kling-style: keyframe → start_image_url, refs → elements[].reference_image_urls
+        endpoint = spec["endpoint_ref"] or spec["endpoint_i2v"]
+        args = {
+            "prompt": prompt + " @Element1 defines the visual style and character appearance.",
+            "duration": spec["duration_type"](duration),
+            "generate_audio": False,
+            "elements": [{"reference_image_urls": effective_refs[:spec["max_refs"]]}],
+        }
+        if keyframe_url:
+            args[kf_param] = keyframe_url
+        mode = "ref"
     elif keyframe_url:
         endpoint = spec["endpoint_i2v"]
         args = {"prompt": prompt, "duration": spec["duration_type"](duration),
-                "image_url": keyframe_url}
+                kf_param: keyframe_url}
         mode = "i2v"
     else:
         endpoint = spec["endpoint_t2v"]
@@ -363,11 +430,66 @@ def generate_video(scene_row: dict, model_key: str, duration: int,
         "elapsed_s": elapsed,
         "output_path": str(out_path),
         "output_url": video_url,
+        "args_sent": args,
         "approved": False,
         "notes": "",
     }
     save_metadata(record)
     return record
+
+
+# ─── CSV → PlanPrompt recovery ───────────────────────────────────────────────
+
+def _plan_from_csv_row(row: dict) -> PlanPrompt:
+    ref_urls = [u.strip() for u in (row.get("ref_urls", "") or "").split("|") if u.strip()]
+    return PlanPrompt(
+        id=row["id"],
+        scene_ar=row.get("scene_ar", ""),
+        tier=row.get("tier", "A") or "A",
+        priority=row.get("priority", "normal") or "normal",
+        respect_lock=row.get("respect_lock", "no").lower() == "yes",
+        model=row.get("model", "seedance-v1.5-fast") or "seedance-v1.5-fast",
+        duration=int(row.get("duration", 8) or 8),
+        image_path=row.get("image_path", ""),
+        ref_urls=ref_urls,
+        plan_prompt=row.get("prompt", ""),
+        negative_prompt=row.get("negative_prompt", ""),
+        notes=row.get("notes", ""),
+    )
+
+
+def _recover_orphaned_plans(project: Project, all_rows: list[dict]) -> bool:
+    """
+    If CSV rows have IDs that aren't in any project sequence, reconstruct
+    the missing sequences by grouping rows by their S### prefix.
+    Returns True if project was modified and saved.
+    """
+    project_plan_ids = {p.id for _, p in project.all_plans()}
+    orphans = [r for r in all_rows if r["id"] not in project_plan_ids]
+    if not orphans:
+        return False
+
+    seq_map: dict[str, list[dict]] = defaultdict(list)
+    for row in orphans:
+        m = re.match(r"^(S\d+)P", row["id"])
+        seq_map[m.group(1) if m else "S_UNKNOWN"].append(row)
+
+    existing = {s.id: s for s in project.sequences}
+    for seq_id, rows in sorted(seq_map.items()):
+        if seq_id in existing:
+            have = {p.id for p in existing[seq_id].plans}
+            for row in rows:
+                if row["id"] not in have:
+                    existing[seq_id].plans.append(_plan_from_csv_row(row))
+        else:
+            new_seq = Sequence(
+                id=seq_id,
+                plans=[_plan_from_csv_row(r) for r in rows],
+            )
+            project.sequences.append(new_seq)
+
+    save_project(project)
+    return True
 
 
 # ─── Sidebar ─────────────────────────────────────────────────────────────────
@@ -386,6 +508,7 @@ def render_sidebar(project: Project | None, rows: list[dict]) -> dict | None:
         [f"All ({len(rows)})", "No keyframe", "Has keyframe", "Approved ✅",
          "Respect lock 🔒", "Tier A", "Tier B", "Tier C"],
         label_visibility="collapsed",
+        key="sidebar_filter",
     )
 
     filtered = rows
@@ -711,15 +834,34 @@ def _step_keyframe(sid: str, row: dict, plan):
 
     # Generate candidates
     with st.expander("⚙️ Generate new candidates", expanded=not bool(candidates)):
+        model_keys = list(IMG_MODELS.keys())
+        default_kf_model = "nano-banana-pro"
+        default_idx = model_keys.index(default_kf_model) if default_kf_model in model_keys else 0
         kf_model = st.selectbox(
             "Image model",
-            list(IMG_MODELS.keys()),
+            model_keys,
+            index=default_idx,
             format_func=lambda k: IMG_MODELS[k]["label"],
             key=f"kfm_{sid}",
         )
+
+        # Cost table for all models
+        with st.expander("💰 Model comparison", expanded=False):
+            import pandas as pd
+            rows_tbl = [
+                {
+                    "Model": v["label"].split("(")[0].strip(),
+                    "Cost/img": f"${v['cost']:.3f}",
+                    "Cost×4": f"${v['cost']*4:.3f}",
+                    "Note": v.get("note", ""),
+                }
+                for v in IMG_MODELS.values()
+            ]
+            st.dataframe(pd.DataFrame(rows_tbl), use_container_width=True, hide_index=True)
+
         n_cands = st.slider("Number of candidates", 1, 4, 4, key=f"nc_{sid}")
         cost_est = IMG_MODELS[kf_model]["cost"] * n_cands
-        st.caption(f"Estimated cost: ~${cost_est:.3f}")
+        st.caption(f"Estimated cost: ~**${cost_est:.3f}**  ({n_cands} × ${IMG_MODELS[kf_model]['cost']:.3f}/img)")
 
         fal_key = os.getenv("FAL_KEY", "")
         if not FAL_AVAILABLE:
@@ -738,6 +880,13 @@ def _step_keyframe(sid: str, row: dict, plan):
                             row.get("negative_prompt", ""),
                             kf_model, n_cands,
                         )
+                        if paths:
+                            save_keyframe_export(
+                                sid, row.get("scene_ar", ""),
+                                kf_model, base_prompt,
+                                row.get("negative_prompt", ""),
+                                n_cands, paths,
+                            )
                         st.toast(f"✓ {len(paths)} candidates generated", icon="🎨")
                         st.rerun()
                     except Exception as e:
@@ -769,46 +918,108 @@ def _step_keyframe(sid: str, row: dict, plan):
 
 
 def _keyframe_selection_state(sid: str, avail_kfs: list[tuple[str, Path]]) -> tuple[Path | None, list[Path]]:
-    """Read keyframe checkbox state (default: all checked) without rendering anything."""
+    """Read keyframe checkbox state (default: unchecked) without rendering anything."""
     checked = [path for j, (_, path) in enumerate(avail_kfs)
-               if st.session_state.get(f"kfcheck_{sid}_{j}", True)]
+               if st.session_state.get(f"kfcheck_{sid}_{j}", False)]
     if not checked:
         return None, []
     return checked[0], checked[1:]
 
 
 def _ref_selection_state(sid: str, ref_urls_all: list[str], max_refs: int) -> list[str]:
-    """Read reference checkbox state (default: all checked) without rendering anything."""
+    """Read reference checkbox state (default: unchecked) without rendering anything."""
     selected = [u for i, u in enumerate(ref_urls_all)
-                if st.session_state.get(f"refsel_{sid}_{i}", True)]
+                if st.session_state.get(f"refsel_{sid}_{i}", False)]
     return selected[:max_refs]
 
 
 # ─── Wizard step 3: Video settings ───────────────────────────────────────────
 
 def _step_video_settings(sid: str, row: dict, plan, main, locked: bool):
-    csv_model  = row.get("model", "seedance-v1.5-fast")
-    csv_dur    = min(int(row.get("duration", 8)), 10)
-    refs_idx   = load_refs_index()
+    model_keys = list(VIDEO_MODELS.keys())
+    plan_model = row.get("model", "seedance-v1.5-fast")
+    if plan_model not in VIDEO_MODELS:
+        plan_model = model_keys[0]
+    refs_idx = load_refs_index()
+
+    # ── Model comparison table ────────────────────────────────────────────
+    with st.expander("📊 Model comparison — click to pick", expanded=False):
+        import pandas as pd
+        tbl = []
+        for k, v in VIDEO_MODELS.items():
+            ref_style = v.get("ref_style") or "—"
+            audio = f"${v['audio_cost_per_sec']:.3f}/s" if v["audio_cost_per_sec"] else "—"
+            tbl.append({
+                "Key": k,
+                "Model": v["label"].split("(")[0].strip(),
+                "$/s": f"${v['cost_per_sec']:.4f}",
+                "$/8s": f"${v['cost_per_sec']*8:.3f}",
+                "$/10s": f"${v['cost_per_sec']*10:.3f}",
+                "Max s": v["max_duration"],
+                "Refs": f"✓ {v['max_refs']} ({ref_style})" if v["supports_refs"] else "—",
+                "Neg": "✓" if v["supports_negative"] else "—",
+                "End frame": "✓" if v["supports_end_frame"] else "—",
+                "Audio": audio,
+            })
+        st.dataframe(pd.DataFrame(tbl), use_container_width=True, hide_index=True)
 
     # ── Model + Duration ──────────────────────────────────────────────────
     st.subheader("Model & duration")
+
+    # Seed session state from plan on first visit; preserve user choice across steps.
+    if f"vm_{sid}" not in st.session_state:
+        st.session_state[f"vm_{sid}"] = plan_model
+
     c1, c2 = st.columns(2)
     with c1:
         model_key = st.selectbox(
             "Model",
-            list(VIDEO_MODELS.keys()),
-            index=list(VIDEO_MODELS.keys()).index(csv_model) if csv_model in VIDEO_MODELS else 0,
+            model_keys,
             format_func=lambda k: VIDEO_MODELS[k]["label"],
             key=f"vm_{sid}",
         )
     supports_refs = VIDEO_MODELS[model_key]["supports_refs"]
     with c2:
-        max_dur  = VIDEO_MODELS[model_key]["max_duration"]
-        duration = st.slider("Duration (s)", 4, max_dur,
-                              min(csv_dur, max_dur), key=f"vd_{sid}")
+        max_dur = VIDEO_MODELS[model_key]["max_duration"]
+        plan_dur = min(int(row.get("duration", 8)), max_dur)
+        if f"vd_{sid}" not in st.session_state:
+            st.session_state[f"vd_{sid}"] = plan_dur
+        # Clamp stored value when user switches to a model with lower max_dur
+        if st.session_state.get(f"vd_{sid}", plan_dur) > max_dur:
+            st.session_state[f"vd_{sid}"] = max_dur
+        duration = st.slider("Duration (s)", 4, max_dur, key=f"vd_{sid}")
+
     cost_est = round(VIDEO_MODELS[model_key]["cost_per_sec"] * duration, 3)
-    st.caption(f"Estimated cost: **${cost_est:.3f}**")
+    ref_note = ""
+    if supports_refs:
+        cost_per_ref = VIDEO_MODELS[model_key].get("cost_per_ref", 0.0)
+        ref_style_lbl = {"image_urls": "image_urls", "elements": "elements (@Element1)"}.get(
+            VIDEO_MODELS[model_key].get("ref_style", ""), "")
+        ref_note = (
+            f"  ·  refs: **+${cost_per_ref:.2f}/file** (included in base rate)"
+            f"  ·  style: `{ref_style_lbl}`"
+        )
+    st.caption(f"Estimated cost: **${cost_est:.3f}**{ref_note}")
+
+    # Save model + duration back to plan/CSV so next visit remembers the choice
+    if model_key != plan_model or duration != int(row.get("duration", 8)):
+        if st.button("💾 Save model + duration as plan default", key=f"save_model_{sid}"):
+            rows_all = load_csv()
+            for r in rows_all:
+                if r["id"] == sid:
+                    r["model"] = model_key
+                    r["duration"] = duration
+            save_csv(rows_all)
+            _proj = load_project()
+            if _proj:
+                for _seq in _proj.sequences:
+                    for _p in _seq.plans:
+                        if _p.id == sid:
+                            _p.model = model_key
+                            _p.duration = duration
+                save_project(_proj)
+            st.toast(f"Plan {sid}: model={model_key}, duration={duration}s saved.", icon="💾")
+            st.rerun()
 
     # ── Prompt ────────────────────────────────────────────────────────────
     st.subheader("Prompt")
@@ -903,7 +1114,7 @@ def _step_video_settings(sid: str, row: dict, plan, main, locked: bool):
         for j, (lbl, path) in enumerate(avail_kfs):
             with cols[j % n_cols]:
                 st.image(str(path), width="stretch")
-                if st.checkbox(lbl, value=True, key=f"kfcheck_{sid}_{j}"):
+                if st.checkbox(lbl, value=False, key=f"kfcheck_{sid}_{j}"):
                     checked_kfs.append(path)
 
         if checked_kfs:
@@ -928,9 +1139,10 @@ def _step_video_settings(sid: str, row: dict, plan, main, locked: bool):
     selected_ref_urls: list[str] = []
 
     if not supports_refs:
+        ref_models = [k for k, v in VIDEO_MODELS.items() if v["supports_refs"]]
         st.caption(
-            f"ℹ Reference conditioning requires **seedance-v2-ref**. "
-            f"Current model ({model_key}) does not support refs — they will be ignored."
+            f"ℹ Current model (`{model_key}`) does not support reference images. "
+            f"Switch to: {', '.join(f'`{k}`' for k in ref_models)}."
         )
     elif not ref_urls_all:
         st.caption("No refs assigned to this scene. Run `build_refs.py --inject` to populate.")
@@ -958,7 +1170,7 @@ def _step_video_settings(sid: str, row: dict, plan, main, locked: bool):
                     st.caption(f"Ref {i + 1}\n(CDN only)")
                 checked = st.checkbox(
                     "Include",
-                    value=True,
+                    value=False,
                     key=f"refsel_{sid}_{i}",
                     label_visibility="collapsed",
                 )
@@ -987,7 +1199,7 @@ def _step_review_generate(sid: str, row: dict, plan, sequence: Sequence, main, l
     if model_key not in VIDEO_MODELS:
         model_key = "seedance-v1.5-fast"
     duration = st.session_state.get(f"vd_{sid}", min(int(row.get("duration", 8)), 10))
-    final_prompt = st.session_state.get(f"final_prompt_{sid}", plan.cascade_resolved or row.get("prompt", ""))
+    final_prompt = st.session_state.get(f"final_prompt_{sid}") or resolve_cascade(plan, sequence, main)
     negative = st.session_state.get(f"vn_{sid}", row.get("negative_prompt", ""))
     supports_refs = VIDEO_MODELS[model_key]["supports_refs"]
 
@@ -998,6 +1210,15 @@ def _step_review_generate(sid: str, row: dict, plan, sequence: Sequence, main, l
     c2.metric("Duration", f"{duration}s")
     cost_est = round(VIDEO_MODELS[model_key]["cost_per_sec"] * duration, 3)
     c3.metric("Est. cost", f"${cost_est:.3f}")
+    if VIDEO_MODELS[model_key]["supports_refs"]:
+        cost_per_ref = VIDEO_MODELS[model_key].get("cost_per_ref", 0.0)
+        ref_style_lbl = {"image_urls": "image_urls", "elements": "elements"}.get(
+            VIDEO_MODELS[model_key].get("ref_style", ""), "")
+        st.caption(
+            f"Ref images: **+${cost_per_ref:.2f}/file** (included in base rate)  "
+            f"·  API style: `{ref_style_lbl}`  "
+            f"·  max refs: {VIDEO_MODELS[model_key]['max_refs']}"
+        )
 
     seq_bits = [f"{sequence.plan_count} plan(s)"]
     if sequence.location:
@@ -1057,6 +1278,8 @@ def _step_review_generate(sid: str, row: dict, plan, sequence: Sequence, main, l
                     st.caption(f"Ref {i + 1} (CDN only)")
 
     n_extra_kf = len(extra_kf_paths)
+    ref_style   = VIDEO_MODELS[model_key].get("ref_style")
+    kf_param    = VIDEO_MODELS[model_key].get("keyframe_param", "image_url")
     mode_preview = (
         "ref" if (supports_refs and (selected_ref_urls or n_extra_kf > 0)) else
         "i2v" if keyframe_for_gen else
@@ -1068,6 +1291,56 @@ def _step_review_generate(sid: str, row: dict, plan, sequence: Sequence, main, l
         f"extra KFs as refs: {n_extra_kf}  |  "
         f"CDN refs: {len(selected_ref_urls)}"
     )
+
+    # ── Request overview ──────────────────────────────────────────────────
+    with st.expander("🔍 API request preview", expanded=False):
+        effective_refs_preview = (
+            (["<extra_kf_1>"] * n_extra_kf + selected_ref_urls)
+            if supports_refs else []
+        )
+        if ref_style == "image_urls" and effective_refs_preview:
+            ep = VIDEO_MODELS[model_key]["endpoint_ref"]
+            preview_args = {
+                "prompt": final_prompt + " @Image1 defines visual style and lighting.",
+                "duration": VIDEO_MODELS[model_key]["duration_type"](duration),
+                "image_urls": (
+                    (["<keyframe_url>"] + effective_refs_preview)[:9]
+                    if keyframe_for_gen else effective_refs_preview[:9]
+                ),
+                "resolution": "720p",
+                "aspect_ratio": "16:9",
+                "generate_audio": False,
+            }
+        elif ref_style == "elements" and effective_refs_preview:
+            ep = VIDEO_MODELS[model_key]["endpoint_ref"] or VIDEO_MODELS[model_key]["endpoint_i2v"]
+            preview_args = {
+                "prompt": final_prompt + " @Element1 defines the visual style and character appearance.",
+                "duration": VIDEO_MODELS[model_key]["duration_type"](duration),
+                "generate_audio": False,
+                "elements": [{"reference_image_urls": effective_refs_preview[:VIDEO_MODELS[model_key]["max_refs"]]}],
+            }
+            if keyframe_for_gen:
+                preview_args[kf_param] = "<keyframe_url>"
+        elif keyframe_for_gen:
+            ep = VIDEO_MODELS[model_key]["endpoint_i2v"]
+            preview_args = {
+                "prompt": final_prompt,
+                "duration": VIDEO_MODELS[model_key]["duration_type"](duration),
+                kf_param: "<keyframe_url>",
+            }
+        else:
+            ep = VIDEO_MODELS[model_key]["endpoint_t2v"]
+            preview_args = {
+                "prompt": final_prompt,
+                "duration": VIDEO_MODELS[model_key]["duration_type"](duration),
+            }
+        if negative and VIDEO_MODELS[model_key]["supports_negative"]:
+            preview_args["negative_prompt"] = negative
+        if VIDEO_MODELS[model_key].get("extra_args"):
+            preview_args.update(VIDEO_MODELS[model_key]["extra_args"])
+
+        st.markdown(f"**Endpoint:** `{ep}`")
+        st.json(preview_args)
 
     # ── Generate ─────────────────────────────────────────────────────────
     st.divider()
@@ -1268,6 +1541,11 @@ def tab_results(row: dict):
 
             with st.expander("Prompt used"):
                 st.text(rec.get("prompt", ""))
+
+            if rec.get("args_sent"):
+                with st.expander("📤 API request sent"):
+                    st.markdown(f"**Endpoint:** `{rec.get('endpoint', '')}`")
+                    st.json(rec["args_sent"])
 
             # Notes field (auto-save on change)
             notes_key = f"notes_{sid}_{i}"
@@ -1576,7 +1854,10 @@ def tab_manage(project: Project | None, all_rows: list[dict]):
                                                   index=pri_opts.index(plan.priority) if plan.priority in pri_opts else 1,
                                                   key=f"mgr_pri_{plan.id}")
                     with e2:
-                        duration = st.number_input("duration (s)", 4, 12, plan.duration, key=f"mgr_dur_{plan.id}")
+                        _max_dur = max(v["max_duration"] for v in VIDEO_MODELS.values())
+                        duration = st.number_input("duration (s)", 4, _max_dur,
+                                                    min(plan.duration, _max_dur),
+                                                    key=f"mgr_dur_{plan.id}")
                         model_keys = list(VIDEO_MODELS.keys())
                         model = st.selectbox("model", model_keys,
                                                index=model_keys.index(plan.model) if plan.model in model_keys else 0,
@@ -1650,7 +1931,8 @@ def tab_manage(project: Project | None, all_rows: list[dict]):
                     p_priority = st.selectbox("priority", ["hero", "normal", "atmosphere"], index=1,
                                                 key=f"mgr_np_pri_{seq.id}")
                 with pc3:
-                    p_duration = st.number_input("duration (s)", 4, 12, 8, key=f"mgr_np_dur_{seq.id}")
+                    _max_dur = max(v["max_duration"] for v in VIDEO_MODELS.values())
+                    p_duration = st.number_input("duration (s)", 4, _max_dur, 8, key=f"mgr_np_dur_{seq.id}")
                 with pc4:
                     p_lock = st.checkbox("respect_lock", key=f"mgr_np_lock_{seq.id}")
                 p_notes = st.text_input("notes", key=f"mgr_np_notes_{seq.id}")
@@ -1681,6 +1963,302 @@ def tab_manage(project: Project | None, all_rows: list[dict]):
                     st.rerun()
 
 
+# ─── Tab: AI Draft ──────────────────────────────────────────────────────────
+
+def tab_ai_draft(project: Project | None, all_rows: list[dict], refs_idx: dict):
+    st.subheader("✨ AI-Assisted Sequence Generation")
+    st.caption(
+        "Paste a raw scene-beat draft (Arabic or mixed) from the book author. "
+        "OpenAI generates a structured Sequence + Plans using the asset catalog. "
+        "Review and edit before confirming."
+    )
+
+    if project is None:
+        st.error("`hijra_project.json` not found — run `python migrate_csv_to_json.py` first.")
+        return
+
+    # ── Asset catalog preview ─────────────────────────────────────────────────
+    with st.expander("📋 Visual asset catalog", expanded=False):
+        assets = load_assets()
+        if assets:
+            st.dataframe(
+                assets,
+                use_container_width=True,
+                hide_index=True,
+                column_order=["asset_id", "type", "name_en", "name_ar", "description", "ref_categories"],
+            )
+        with st.expander("Raw context block sent to AI", expanded=False):
+            st.code(assets_to_context_block(), language=None)
+
+    # ── Draft input ───────────────────────────────────────────────────────────
+    st.markdown("**Paste scene-beat draft text:**")
+    draft_text = st.text_area(
+        "Draft text (Arabic or mixed)",
+        height=200,
+        key="ai_draft_input",
+        label_visibility="collapsed",
+        placeholder="الصق هنا نص المقطع من الكتاب… (Arabic scene description from the book author)",
+    )
+
+    col_gen, col_clear = st.columns([2, 1])
+    with col_gen:
+        if not _ai_draft.OPENAI_AVAILABLE:
+            st.info("ℹ Set `OPENAI_KEY` in `.env` to enable AI generation.")
+            gen_disabled = True
+        else:
+            gen_disabled = False
+        if st.button("✨ Generate sequence", disabled=gen_disabled or not draft_text.strip(),
+                     use_container_width=True, type="primary"):
+            with st.spinner("Calling OpenAI…"):
+                try:
+                    result = _ai_draft.generate_sequence_from_draft(
+                        draft_text.strip(), project.main_prompt
+                    )
+                    st.session_state["ai_draft"] = result.model_dump()
+                    st.success("Draft generated — review and edit below, then confirm.")
+                except Exception as e:
+                    st.error(f"Generation failed: {e}")
+    with col_clear:
+        if st.button("🗑 Discard draft", use_container_width=True,
+                     disabled="ai_draft" not in st.session_state):
+            st.session_state.pop("ai_draft", None)
+            st.rerun()
+
+    # ── Review / edit ─────────────────────────────────────────────────────────
+    draft = st.session_state.get("ai_draft")
+    if not draft:
+        st.divider()
+        st.caption("No draft yet — paste text above and click Generate.")
+    else:
+        st.divider()
+        st.markdown("#### Review & edit generated sequence")
+
+        all_assets = load_assets()
+        all_asset_ids = [r["asset_id"] for r in all_assets]
+        place_ids = [r["asset_id"] for r in all_assets if r["type"] == "place"]
+        char_ids = [r["asset_id"] for r in all_assets if r["type"] == "character"]
+
+        # ── Sequence-level fields ──────────────────────────────────────────────
+        c1, c2 = st.columns(2)
+        with c1:
+            st.text_input("title_ar (Arabic title)", value=draft.get("title_ar", ""),
+                          key="ad_seq_title_ar")
+            loc_default = draft.get("location_asset_id", place_ids[0] if place_ids else "")
+            loc_idx = place_ids.index(loc_default) if loc_default in place_ids else 0
+            st.selectbox("Primary location", place_ids, index=loc_idx, key="ad_seq_location")
+        with c2:
+            st.text_area("description (English narrative summary — display only)",
+                         value=draft.get("description", ""), height=90, key="ad_seq_desc")
+
+        st.text_area(
+            "primary_prompt (shared scene-setting context — IS prepended to every plan prompt)",
+            value=draft.get("primary_prompt", ""), height=80, key="ad_seq_primary",
+        )
+
+        ai_chars = draft.get("characters_present", [])
+        valid_chars = [c for c in ai_chars if c in char_ids]
+        st.multiselect("characters_present", char_ids, default=valid_chars, key="ad_seq_chars")
+
+        # ── Plans ─────────────────────────────────────────────────────────────
+        st.markdown(f"**Plans ({len(draft.get('plans', []))} shots)**")
+
+        model_keys = list(VIDEO_MODELS.keys())
+        plans = draft.get("plans", [])
+
+        for i, p in enumerate(plans):
+            with st.expander(f"Plan {i+1}: {p.get('scene_ar', '(untitled)')}", expanded=i == 0):
+                pa, pb = st.columns(2)
+                with pa:
+                    st.text_input("scene_ar", value=p.get("scene_ar", ""),
+                                  key=f"ad_p{i}_scene_ar")
+                    tier_opts = ["A", "B", "C"]
+                    t_def = p.get("tier", "A")
+                    st.selectbox("tier", tier_opts,
+                                 index=tier_opts.index(t_def) if t_def in tier_opts else 0,
+                                 key=f"ad_p{i}_tier")
+                    pri_opts = ["hero", "normal", "atmosphere"]
+                    pr_def = p.get("priority", "normal")
+                    st.selectbox("priority", pri_opts,
+                                 index=pri_opts.index(pr_def) if pr_def in pri_opts else 1,
+                                 key=f"ad_p{i}_priority")
+                with pb:
+                    dur_def = p.get("duration", 8)
+                    st.selectbox("duration (s)", [6, 8, 10],
+                                 index=[6, 8, 10].index(dur_def) if dur_def in [6, 8, 10] else 1,
+                                 key=f"ad_p{i}_duration")
+                    m_def = p.get("model", "seedance-v1.5-fast")
+                    st.selectbox("model", model_keys,
+                                 index=model_keys.index(m_def) if m_def in model_keys else 0,
+                                 key=f"ad_p{i}_model")
+                    st.checkbox("respect_lock", value=bool(p.get("respect_lock")),
+                                key=f"ad_p{i}_lock")
+
+                st.text_area("plan_prompt (this shot's cinematic English content)",
+                             value=p.get("plan_prompt", ""), height=120, key=f"ad_p{i}_prompt")
+
+                # ── AI polish for this plan prompt ──────────────────────────
+                polish_key = f"ad_p{i}_polished"
+                if _ai_draft.OPENAI_AVAILABLE:
+                    pcol1, pcol2 = st.columns([2, 1])
+                    with pcol1:
+                        if st.button("✨ Polish prompt with AI", key=f"ad_p{i}_polish_btn",
+                                     use_container_width=True):
+                            current_prompt = st.session_state.get(
+                                f"ad_p{i}_prompt", p.get("plan_prompt", ""))
+                            is_locked = st.session_state.get(
+                                f"ad_p{i}_lock", p.get("respect_lock", False))
+                            seq_primary = st.session_state.get(
+                                "ad_seq_primary", draft.get("primary_prompt", ""))
+                            with st.spinner("Polishing…"):
+                                try:
+                                    polished = _ai_draft.polish_plan_prompt(
+                                        current_prompt, is_locked,
+                                        seq_primary, project.main_prompt,
+                                    )
+                                    st.session_state[polish_key] = polished
+                                    st.rerun()
+                                except Exception as e:
+                                    st.error(f"Polish failed: {e}")
+
+                    polished_txt = st.session_state.get(polish_key)
+                    if polished_txt:
+                        st.text_area("✨ AI-polished version",
+                                     polished_txt, height=100,
+                                     key=f"ad_p{i}_polish_view",
+                                     disabled=True)
+                        ac1, ac2 = st.columns(2)
+                        with ac1:
+                            if st.button("✓ Use polished", key=f"ad_p{i}_apply",
+                                         use_container_width=True, type="primary"):
+                                draft["plans"][i]["plan_prompt"] = polished_txt
+                                st.session_state["ai_draft"] = draft
+                                st.session_state[f"ad_p{i}_prompt"] = polished_txt
+                                st.session_state.pop(polish_key, None)
+                                st.rerun()
+                        with ac2:
+                            if st.button("✗ Discard", key=f"ad_p{i}_discard_polish",
+                                         use_container_width=True):
+                                st.session_state.pop(polish_key, None)
+                                st.rerun()
+
+                ai_asset_ids = [a for a in p.get("asset_ids", []) if a in all_asset_ids]
+                st.multiselect("asset_ids (reference images for generation)",
+                               all_asset_ids, default=ai_asset_ids, key=f"ad_p{i}_assets")
+
+                st.text_input("notes", value=p.get("notes", ""), key=f"ad_p{i}_notes")
+
+                # Compliance badge
+                plan_prompt_txt = st.session_state.get(f"ad_p{i}_prompt", p.get("plan_prompt", ""))
+                is_locked = st.session_state.get(f"ad_p{i}_lock", p.get("respect_lock", False))
+                comp = check_compliance(plan_prompt_txt, is_locked)
+                if comp.ok:
+                    st.success("✅ Compliance OK", icon="✅")
+                else:
+                    for v in comp.violations:
+                        st.error(f"⚠ {v}")
+                if "MANUAL_REVIEW_REQUIRED" in p.get("restricted_figures_present", []):
+                    st.warning("⚠ MANUAL_REVIEW_REQUIRED — AI could not auto-fix compliance.")
+
+                if st.button(f"🗑 Remove plan {i+1}", key=f"ad_remove_{i}"):
+                    draft["plans"].pop(i)
+                    st.session_state["ai_draft"] = draft
+                    st.rerun()
+
+        if st.button("➕ Add blank plan", key="ad_add_plan"):
+            new_seq_id_preview = _next_sequence_id(project)
+            draft["plans"].append({
+                "scene_ar": "", "plan_prompt": "", "tier": "A",
+                "priority": "normal", "duration": 8,
+                "model": "seedance-v1.5-fast", "respect_lock": False,
+                "asset_ids": [], "restricted_figures_present": [], "notes": "",
+            })
+            st.session_state["ai_draft"] = draft
+            st.rerun()
+
+        st.divider()
+
+        # ── Confirm & save ─────────────────────────────────────────────────────
+        if st.button("✅ Confirm & save as new sequence", type="primary",
+                     use_container_width=True):
+            main_prompt = project.main_prompt
+            seq_id = _next_sequence_id(project)
+
+            # Collect sequence-level widget values
+            new_seq = Sequence(
+                id=seq_id,
+                title_ar=st.session_state.get("ad_seq_title_ar", draft.get("title_ar", "")),
+                description=st.session_state.get("ad_seq_desc", draft.get("description", "")),
+                primary_prompt=st.session_state.get("ad_seq_primary", draft.get("primary_prompt", "")),
+                location=st.session_state.get("ad_seq_location", ""),
+                characters_present=st.session_state.get("ad_seq_chars", []),
+            )
+
+            plans_data = draft.get("plans", [])
+            for plan_num, p in enumerate(plans_data, start=1):
+                plan_id = f"{seq_id}P{plan_num:03d}"
+                plan_prompt_text = st.session_state.get(f"ad_p{plan_num-1}_prompt",
+                                                         p.get("plan_prompt", ""))
+                asset_ids_sel = st.session_state.get(f"ad_p{plan_num-1}_assets",
+                                                      p.get("asset_ids", []))
+                new_plan = PlanPrompt(
+                    id=plan_id,
+                    scene_ar=st.session_state.get(f"ad_p{plan_num-1}_scene_ar",
+                                                   p.get("scene_ar", "")),
+                    tier=st.session_state.get(f"ad_p{plan_num-1}_tier", p.get("tier", "A")),
+                    priority=st.session_state.get(f"ad_p{plan_num-1}_priority",
+                                                   p.get("priority", "normal")),
+                    duration=int(st.session_state.get(f"ad_p{plan_num-1}_duration",
+                                                       p.get("duration", 8))),
+                    model=st.session_state.get(f"ad_p{plan_num-1}_model",
+                                                p.get("model", "seedance-v1.5-fast")),
+                    respect_lock=bool(st.session_state.get(f"ad_p{plan_num-1}_lock",
+                                                            p.get("respect_lock", False))),
+                    image_path=f"keyframes/{seq_id}/{plan_id}.png",
+                    ref_urls=get_ref_urls(asset_ids_sel),
+                    plan_prompt=plan_prompt_text,
+                    notes=st.session_state.get(f"ad_p{plan_num-1}_notes", p.get("notes", "")),
+                    restricted_figures_present=[
+                        fig for fig in RESTRICTED_FIGURES
+                        if re.search(r"\b" + re.escape(fig) + r"\b",
+                                     plan_prompt_text, re.IGNORECASE)
+                    ],
+                )
+                new_seq.plans.append(new_plan)
+                all_rows.append(_csv_row_for_plan(new_plan, new_seq, main_prompt))
+
+            project.sequences.append(new_seq)
+            save_project(project)
+            save_csv(all_rows)
+            st.session_state.pop("ai_draft", None)
+            st.toast(f"Sequence `{seq_id}` with {len(new_seq.plans)} plan(s) saved.", icon="✅")
+            st.rerun()
+
+    # ── Danger zone ───────────────────────────────────────────────────────────
+    st.divider()
+    with st.expander("🗑 Archive & reset project"):
+        st.warning(
+            "This will copy `hijra_project.json` → `hijra_project.legacy.json` and "
+            "`hijra_prompts.csv` → `hijra_prompts.legacy.csv`, then reset the live "
+            "project to empty sequences. On-disk artifacts (keyframes, clips) are NOT deleted."
+        )
+        confirmed = st.checkbox(
+            "I understand — archive existing sequences and start fresh",
+            key="archive_confirm",
+        )
+        if st.button("🗑 Archive & reset", disabled=not confirmed, type="primary"):
+            try:
+                bk_json, bk_csv = archive_and_reset(
+                    str(ROOT / "hijra_project.json"),
+                    str(ROOT / "prompts/hijra_prompts.csv"),
+                )
+                st.cache_data.clear()
+                st.session_state.pop("ai_draft", None)
+                st.success(f"Archived → `{bk_json.name}` / `{bk_csv.name}`. Project reset.")
+                st.rerun()
+            except Exception as e:
+                st.error(f"Archive failed: {e}")
+
+
 # ─── Main ────────────────────────────────────────────────────────────────────
 
 def main():
@@ -1698,24 +2276,16 @@ def main():
     """, unsafe_allow_html=True)
 
     all_rows = load_csv()
-    if not all_rows:
-        st.error(f"CSV not found: {CSV_PATH}")
-        st.stop()
-
     refs_idx = load_refs_index()
     project = load_project()
-    selected = render_sidebar(project, all_rows)
 
-    if selected is None:
-        st.info("Select a scene from the sidebar.")
-        st.stop()
-
-    sid = selected["id"]
-    status = scene_status(selected)
-
-    st.markdown(f"### Plan {sid} &nbsp; {status}")
+    # Auto-recover if CSV has plan IDs not present in any project sequence
+    if project is not None and all_rows:
+        if _recover_orphaned_plans(project, all_rows):
+            st.rerun()
 
     tabs = st.tabs([
+        "✨ AI Draft",
         "📋 Plan",
         "🖼 References",
         "▶️ Results",
@@ -1724,15 +2294,36 @@ def main():
     ])
 
     with tabs[0]:
-        tab_plan(selected, project)
-    with tabs[1]:
-        tab_refs(selected, refs_idx)
-    with tabs[2]:
-        tab_results(selected)
-    with tabs[3]:
-        tab_export(all_rows, project)
+        tab_ai_draft(project, all_rows, refs_idx)
+
     with tabs[4]:
+        tab_export(all_rows, project)
+    with tabs[5]:
         tab_manage(project, all_rows)
+
+    if not all_rows:
+        with tabs[1]:
+            st.info("No scenes yet. Use the **✨ AI Draft** tab to generate your first sequence.")
+        return
+
+    selected = render_sidebar(project, all_rows)
+
+    if selected is None:
+        with tabs[1]:
+            st.info("Select a scene from the sidebar.")
+        return
+
+    sid = selected["id"]
+    status = scene_status(selected)
+
+    st.markdown(f"### Plan {sid} &nbsp; {status}")
+
+    with tabs[1]:
+        tab_plan(selected, project)
+    with tabs[2]:
+        tab_refs(selected, refs_idx)
+    with tabs[3]:
+        tab_results(selected)
 
 
 if __name__ == "__main__":

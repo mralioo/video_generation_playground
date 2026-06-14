@@ -348,6 +348,44 @@ def export_flat_csv(project: Project, csv_path: str) -> int:
     return len(rows)
 
 
+def archive_and_reset(
+    project_path: str = "hijra_project.json",
+    csv_path: str = "prompts/hijra_prompts.csv",
+) -> tuple[Path, Path]:
+    """
+    Archive existing project files then reset the live project to empty sequences.
+
+    - Copies hijra_project.json → hijra_project.legacy.json
+    - Copies prompts/hijra_prompts.csv → prompts/hijra_prompts.legacy.csv
+    - Overwrites hijra_project.json with an empty-sequences Project (keeps main_prompt)
+    - Overwrites prompts/hijra_prompts.csv with header-only (no rows)
+
+    Returns (backup_json_path, backup_csv_path).
+    """
+    import shutil as _shutil
+
+    pp = Path(project_path)
+    cp = Path(csv_path)
+
+    bk_json = pp.with_suffix(".legacy.json")
+    bk_csv = cp.with_name(cp.stem + ".legacy.csv")
+
+    _shutil.copy2(pp, bk_json)
+    _shutil.copy2(cp, bk_csv)
+
+    empty = Project()
+    pp.write_text(empty.model_dump_json(indent=2), encoding="utf-8")
+
+    fieldnames = [
+        "id", "scene_ar", "image_path", "ref_urls", "prompt", "negative_prompt",
+        "model", "duration", "priority", "respect_lock", "tier", "notes",
+    ]
+    with open(cp, "w", newline="", encoding="utf-8") as f:
+        csv.DictWriter(f, fieldnames=fieldnames).writeheader()
+
+    return bk_json, bk_csv
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--csv", default=CSV_DEFAULT)

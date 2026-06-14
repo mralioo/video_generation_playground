@@ -50,6 +50,38 @@ console = Console()
 from pipeline.models import IMG_MODELS  # noqa: E402
 from pipeline.paths import keyframe_candidates_dir, keyframe_path  # noqa: E402
 
+EXPORTS_KF = Path("exports/keyframes")
+
+
+def save_keyframe_export(scene_id: str, scene_ar: str, model_key: str,
+                          prompt: str, negative: str,
+                          n_requested: int, saved_paths: list[Path]) -> Path:
+    spec = IMG_MODELS[model_key]
+    seq_id = scene_id.split("P")[0]
+    ts = time.strftime("%Y%m%d_%H%M%S")
+    import json as _json
+    record = {
+        "version": 1,
+        "type": "keyframe_batch",
+        "scene_id": scene_id,
+        "seq_id": seq_id,
+        "scene_ar": scene_ar,
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "model_key": model_key,
+        "model_label": spec.get("label", model_key),
+        "n_requested": n_requested,
+        "n_saved": len(saved_paths),
+        "prompt": prompt,
+        "negative_prompt": negative,
+        "cost_usd": round(spec["cost"] * len(saved_paths), 4),
+        "candidates": [str(p) for p in saved_paths],
+    }
+    out_dir = EXPORTS_KF / seq_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    jpath = out_dir / f"{scene_id}_{model_key}_{ts}.json"
+    jpath.write_text(_json.dumps(record, indent=2, ensure_ascii=False))
+    return jpath
+
 # flux-ultra not in the shared registry (dashboard doesn't expose it); add locally
 IMG_MODELS = {
     **IMG_MODELS,
@@ -202,9 +234,16 @@ def generate_scene(row: dict, model_key: str, n: int, dry_run: bool) -> bool:
             console.print(f"  [green]↓[/green] candidate {i:02d} → {dest}")
 
     if saved > 0:
+        saved_paths = sorted(out_dir.glob("*.png"))[:saved]
+        jpath = save_keyframe_export(
+            scene_id, row.get("scene_ar", ""),
+            model_key, still_prompt, negative,
+            n, saved_paths,
+        )
         console.print(
             f"  [bold green]{saved} candidates saved.[/bold green]  "
-            f"Review: [dim]python generate_keyframes.py --review {scene_id}[/dim]"
+            f"Metadata → [dim]{jpath}[/dim]\n"
+            f"  Review: [dim]python generate_keyframes.py --review {scene_id}[/dim]"
         )
     return saved > 0
 
