@@ -2,10 +2,10 @@
 const { useState: useStateShell } = React;
 
 const NAV = [
-  { key: "plan", label: "Plan", icon: "film" },
-  { key: "assets", label: "Assets", icon: "cube" },
-  { key: "export", label: "Export", icon: "download" },
-  { key: "manage", label: "Manage", icon: "wrench" },
+  { key: "manage",   label: "Manage",   icon: "wrench"   },
+  { key: "plan",     label: "Plan",     icon: "film"     },
+  { key: "assets",   label: "Assets",   icon: "cube"     },
+  { key: "timeline", label: "Timeline", icon: "download" },
 ];
 
 function SceneList({ selectedPlan, onSelect }) {
@@ -61,8 +61,8 @@ function Sidebar({ page, onPage, selectedPlan, onSelectPlan }) {
           </div>
         ))}
       </nav>
-      {page === "plan" && <SceneList selectedPlan={selectedPlan} onSelect={onSelectPlan} />}
-      {page !== "plan" && <div style={{ flex: 1 }} />}
+      {(page === "plan" || page === "manage") && <SceneList selectedPlan={selectedPlan} onSelect={onSelectPlan} />}
+      {page !== "plan" && page !== "manage" && <div style={{ flex: 1 }} />}
       <div style={{ padding: "10px 14px", borderTop: "1px solid var(--line-soft)", display: "flex", alignItems: "center", gap: 8, fontSize: 11, color: "var(--tx-lo)" }}>
         <span className="status-dot" style={{ background: "var(--ac-dim)", color: "var(--ac)" }}><Icon name="check" size={9} /></span>
         <span className="mono">FAL_KEY · OPENAI_KEY set</span>
@@ -73,7 +73,7 @@ function Sidebar({ page, onPage, selectedPlan, onSelectPlan }) {
 
 function Topbar({ page, selectedPlan, children }) {
   const { plan, seq } = selectedPlan ? findPlan(selectedPlan) : {};
-  const titles = { plan: "Plan", assets: "Assets", export: "Export", manage: "Manage" };
+  const titles = { manage: "Manage", plan: "Plan", assets: "Assets", timeline: "Timeline" };
   return (
     <header className="topbar">
       <div className="crumb">

@@ -343,38 +343,68 @@ class ProjectBrief(BaseModel):
     main_idea: str
     main_characters: str = ""
     main_places: str = ""
+    use_web_search: bool = False
 
 
 @app.post("/api/project/generate")
 async def project_generate(body: ProjectBrief):
+    import re as _re
     import openai
     client = openai.AsyncOpenAI(
         api_key=os.environ.get("OPENAI_KEY") or os.environ.get("OPENAI_API_KEY")
     )
+    # Determine next available sequence number so AI uses correct IDs
+    proj = _load_project()
+    max_seq_num = 0
+    existing_seq_ids = []
+    for s in proj.sequences:
+        existing_seq_ids.append(s.id)
+        m = _re.match(r"S(\d+)", s.id)
+        if m:
+            max_seq_num = max(max_seq_num, int(m.group(1)))
+    next_num = max_seq_num + 1
+    sid_ex = f"S{str(next_num).zfill(3)}"
+    pid_ex = f"{sid_ex}P001"
+
     system = (
-        'You are a film project planner for an Arabic historical epic. '
+        'You are a film project planner for an Arabic historical epic about the Hijra (622 CE). '
         'Generate a structured project as JSON with this EXACT schema — no extra keys:\n'
-        '{"sequences":[{"id":"S001","title_ar":"...","location":"...","description":"...",'
-        '"primary_prompt":"...","plans":[{"id":"S001P001","scene_ar":"...","plan_prompt":"...",'
-        '"tier":"A","priority":"hero","duration":8,"model":"kling-fast","respect_lock":false,"notes":""}]}]}\n'
-        'Rules: 2–5 sequences, 2–6 plans each. tier=A/B/C. priority=hero/normal/atmosphere. '
-        'duration=4,6,8 or 10. respect_lock=true for restricted figures. '
-        'plan_prompt must be cinematic, <50 words, specific framing/light/motion. '
+        f'{{"sequences":[{{"id":"{sid_ex}","title_ar":"...","location":"...","description":"...",'
+        f'"primary_prompt":"...","plans":[{{"id":"{pid_ex}","scene_ar":"...","plan_prompt":"...",'
+        '"tier":"A","priority":"hero","duration":8,"model":"kling-fast","respect_lock":false,"notes":""}]}}]}}\n'
+        f'CRITICAL: Sequence IDs MUST start from {sid_ex} and increment ({sid_ex}, '
+        f'S{str(next_num+1).zfill(3)}, ...). '
+        + (f'Already used IDs (DO NOT reuse): {", ".join(existing_seq_ids)}. ' if existing_seq_ids else '')
+        + 'Plan IDs must be <seq_id>P001, <seq_id>P002, etc. '
+        '2–5 sequences, 2–6 plans each. tier=A/B/C. priority=hero/normal/atmosphere. '
+        'duration=4,6,8 or 10. respect_lock=true for restricted figures (Prophet ﷺ, companions). '
+        'plan_prompt cinematic, <50 words, specific framing/light/motion. '
         'Respond ONLY with valid JSON.'
     )
-    prompt = (
-        f"Main idea: {body.main_idea}\n"
-        f"Characters: {body.main_characters}\n"
-        f"Key places: {body.main_places}"
+    user = "\n".join(filter(None, [
+        f"Main idea: {body.main_idea}",
+        f"Characters: {body.main_characters}" if body.main_characters else "",
+        f"Key places: {body.main_places}" if body.main_places else "",
+        ("Web search task: Before generating, search for accurate historical facts about the Hijra of 622 CE, "
+         "the characters listed, and the places listed. Use those verified facts to ground every sequence and plan prompt."
+         if body.use_web_search else ""),
+    ]))
+    raw = await _openai_text(
+        client, system, user, body.use_web_search,
+        model_chat="gpt-4.1-mini", model_search="gpt-4o",
+        max_tokens=4000, json_mode=not body.use_web_search,
     )
-    resp = await client.chat.completions.create(
-        model="gpt-4.1-mini",
-        messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-        response_format={"type": "json_object"},
-        temperature=0.8,
-        max_tokens=4000,
-    )
-    return json.loads(resp.choices[0].message.content)
+    try:
+        return json.loads(raw)
+    except Exception:
+        import re
+        m = re.search(r"\{[\s\S]+\}", raw)
+        if m:
+            try:
+                return json.loads(m.group())
+            except Exception:
+                pass
+        return {"error": "Parse failed", "raw": raw[:500]}
 
 
 class SaveGeneratedBody(BaseModel):
@@ -383,15 +413,45 @@ class SaveGeneratedBody(BaseModel):
 
 @app.post("/api/project/save-generated")
 async def save_generated(body: SaveGeneratedBody):
+    import re as _re
     import shutil
     if PROJECT_FILE.exists():
         shutil.copy(str(PROJECT_FILE), str(LEGACY_FILE))
     proj = _load_project()
+
+    # Build sets of taken IDs to detect conflicts
+    taken_seq = {s.id for s in proj.sequences}
+    taken_plan = {p.id for s in proj.sequences for p in s.plans}
+
+    # Find highest existing seq number for renumbering fallback
+    max_seq_num = 0
+    for sid in taken_seq:
+        m = _re.match(r"S(\d+)", sid)
+        if m:
+            max_seq_num = max(max_seq_num, int(m.group(1)))
+    next_seq_num = max_seq_num + 1
+
     new_seqs = []
     for sd in body.sequences:
-        plans = [
-            PlanPrompt(
-                id=p.get("id", ""),
+        # Assign seq ID — renumber if conflicts with existing
+        seq_id = sd.get("id", "")
+        if not seq_id or seq_id in taken_seq:
+            seq_id = f"S{str(next_seq_num).zfill(3)}"
+        taken_seq.add(seq_id)
+        next_seq_num = max(next_seq_num, int(_re.match(r"S(\d+)", seq_id).group(1)) if _re.match(r"S(\d+)", seq_id) else next_seq_num) + 1
+
+        plans = []
+        plan_num = 1
+        for p in sd.get("plans", []):
+            plan_id = p.get("id", "")
+            # Always re-derive plan ID from the (possibly renumbered) seq_id
+            expected = f"{seq_id}P{str(plan_num).zfill(3)}"
+            if not plan_id or plan_id in taken_plan or not plan_id.startswith(seq_id):
+                plan_id = expected
+            taken_plan.add(plan_id)
+            plan_num += 1
+            plans.append(PlanPrompt(
+                id=plan_id,
                 scene_ar=p.get("scene_ar", ""),
                 tier=p.get("tier", "A"),
                 priority=p.get("priority", "normal"),
@@ -400,20 +460,20 @@ async def save_generated(body: SaveGeneratedBody):
                 respect_lock=bool(p.get("respect_lock", False)),
                 plan_prompt=p.get("plan_prompt", ""),
                 notes=p.get("notes", ""),
-            )
-            for p in sd.get("plans", [])
-        ]
+            ))
         new_seqs.append(Sequence(
-            id=sd.get("id", ""),
+            id=seq_id,
             title_ar=sd.get("title_ar", ""),
             location=sd.get("location", ""),
             description=sd.get("description", ""),
             primary_prompt=sd.get("primary_prompt", ""),
             plans=plans,
         ))
-    proj.sequences = new_seqs
+
+    # APPEND to existing — never replace
+    proj.sequences = proj.sequences + new_seqs
     _save_project(proj)
-    return {"ok": True, "sequences": len(new_seqs)}
+    return {"ok": True, "appended": len(new_seqs), "total": len(proj.sequences)}
 
 
 @app.post("/api/project/archive-reset")
@@ -487,6 +547,39 @@ async def patch_plan(plan_id: str, body: PlanSaveBody):
 
 class AiPolishBody(BaseModel):
     brief: str | None = None
+    use_web_search: bool = False
+    characters: str = ""
+    places: str = ""
+
+
+async def _openai_text(client, system: str, user: str, use_web_search: bool,
+                       model_chat: str = "gpt-4.1-mini", model_search: str = "gpt-4o",
+                       max_tokens: int = 300, json_mode: bool = False) -> str:
+    """
+    Call OpenAI.  If use_web_search=True, use the Responses API with the
+    web_search_preview built-in tool so the model can look up live information.
+    Otherwise fall back to Chat Completions (faster + cheaper).
+    Returns the text content of the first output block.
+    """
+    if use_web_search:
+        resp = await client.responses.create(
+            model=model_search,
+            instructions=system,
+            input=user,
+            tools=[{"type": "web_search_preview"}],
+        )
+        return resp.output_text.strip()
+    else:
+        kwargs: dict = dict(
+            model=model_chat,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            max_tokens=max_tokens,
+            temperature=0.7,
+        )
+        if json_mode:
+            kwargs["response_format"] = {"type": "json_object"}
+        resp = await client.chat.completions.create(**kwargs)
+        return resp.choices[0].message.content.strip()
 
 
 @app.post("/api/plans/{plan_id}/ai-polish")
@@ -498,26 +591,33 @@ async def ai_polish(plan_id: str, body: AiPolishBody = AiPolishBody()):
     if plan is None:
         raise HTTPException(404, f"Plan {plan_id} not found")
 
+    seq_obj = next((s for s in proj.sequences if any(p.id == plan_id for p in s.plans)), None)
     input_text = (body.brief.strip() if body.brief else "") or plan.plan_prompt or ""
     client = openai.AsyncOpenAI(api_key=os.environ.get("OPENAI_KEY") or os.environ.get("OPENAI_API_KEY"))
-    resp = await client.chat.completions.create(
-        model="gpt-4.1-mini",
-        messages=[
-            {
-                "role": "system",
-                "content": (
-                    "You tighten film-production plan prompts for an Arabic historical epic. "
-                    "Make each prompt: cinematic, concise (<50 words), specific about framing/light/motion. "
-                    "Preserve all compliance constraints (restricted figures = behind/silhouette only). "
-                    "Return ONLY the improved prompt text."
-                ),
-            },
-            {"role": "user", "content": input_text},
-        ],
-        max_tokens=200,
-        temperature=0.7,
+
+    system = (
+        "You are a cinematographer writing shot descriptions for 'The Hijra' — "
+        "a 7th-century Arabic Islamic historical epic (migration of Prophet Muhammad ﷺ from Mecca to Medina).\n"
+        "Task: tighten the supplied scene description into a cinematic plan prompt.\n"
+        "Rules:\n"
+        "- Output ≤50 words, specific framing/light/motion language\n"
+        "- Restricted figures (Prophet ﷺ, Abu Bakr, Ali, etc.) shown only from behind/shadow/silhouette\n"
+        "- No modern objects, no text, no watermarks\n"
+        "- Return ONLY the improved prompt text, nothing else"
     )
-    polished = resp.choices[0].message.content.strip()
+    ctx_chars = body.characters or (seq_obj.description if seq_obj else "")
+    ctx_places = body.places or (seq_obj.location if seq_obj else "")
+    user = "\n".join(filter(None, [
+        f"Characters in story: {ctx_chars}" if ctx_chars else "",
+        f"Key places / locations: {ctx_places}" if ctx_places else "",
+        f"Sequence context: {seq_obj.description}" if seq_obj else "",
+        ("Web search task: Search for accurate historical facts about the characters and places listed above "
+         "(7th-century Arabia, the Hijra of 622 CE). Use those facts to enrich the description, then write the prompt."
+         if body.use_web_search else ""),
+        f"Scene brief: {input_text}",
+    ])).strip()
+
+    polished = await _openai_text(client, system, user, body.use_web_search, max_tokens=200)
     return {"polished": polished}
 
 
@@ -633,38 +733,227 @@ async def patch_sequence(seq_id: str, body: SeqSaveBody):
     return {"ok": True}
 
 
+# ── Sequence / Plan CRUD ─────────────────────────────────────────────────────
+
+@app.delete("/api/sequences/{seq_id}")
+async def delete_sequence(seq_id: str):
+    proj = _load_project()
+    proj.sequences = [s for s in proj.sequences if s.id != seq_id]
+    _save_project(proj)
+    return {"ok": True}
+
+
+@app.delete("/api/plans/{plan_id}")
+async def delete_plan(plan_id: str):
+    proj = _load_project()
+    for seq in proj.sequences:
+        seq.plans = [p for p in seq.plans if p.id != plan_id]
+    _save_project(proj)
+    return {"ok": True}
+
+
+class ReorderBody(BaseModel):
+    order: list[str]
+
+
+@app.post("/api/sequences/reorder")
+async def reorder_sequences(body: ReorderBody):
+    proj = _load_project()
+    seq_map = {s.id: s for s in proj.sequences}
+    proj.sequences = [seq_map[sid] for sid in body.order if sid in seq_map]
+    _save_project(proj)
+    return {"ok": True}
+
+
+@app.post("/api/sequences/{seq_id}/plans/reorder")
+async def reorder_plans(seq_id: str, body: ReorderBody):
+    proj = _load_project()
+    seq = next((s for s in proj.sequences if s.id == seq_id), None)
+    if not seq:
+        raise HTTPException(404, f"Sequence {seq_id} not found")
+    plan_map = {p.id: p for p in seq.plans}
+    seq.plans = [plan_map[pid] for pid in body.order if pid in plan_map]
+    _save_project(proj)
+    return {"ok": True}
+
+
+# ── Export endpoints ──────────────────────────────────────────────────────────
+
+def _frames_to_tc(frames: int, fps: int = 25) -> str:
+    h = frames // (fps * 3600); frames %= fps * 3600
+    m = frames // (fps * 60);   frames %= fps * 60
+    s = frames // fps;          f = frames % fps
+    return f"{h:02d}:{m:02d}:{s:02d}:{f:02d}"
+
+
+@app.get("/api/export/manifest")
+async def export_manifest():
+    from fastapi.responses import JSONResponse
+    proj = _load_project()
+    manifest = {"project": "Hijra", "sequences": []}
+    for seq in proj.sequences:
+        s_obj = {"id": seq.id, "title": seq.title_ar, "location": seq.location, "plans": []}
+        for plan in seq.plans:
+            approved = (APPROVED_DIR / seq.id / f"{plan.id}.mp4").exists() or (APPROVED_DIR / f"{plan.id}.mp4").exists()
+            has_raw = any(RAW_DIR.glob(f"{plan.id}*.mp4")) if RAW_DIR.exists() else False
+            clip_path = None
+            if approved:
+                p1 = APPROVED_DIR / seq.id / f"{plan.id}.mp4"
+                p2 = APPROVED_DIR / f"{plan.id}.mp4"
+                clip_path = str(p1) if p1.exists() else str(p2)
+            elif has_raw:
+                clips = sorted(RAW_DIR.glob(f"{plan.id}*.mp4"))
+                clip_path = str(clips[-1]) if clips else None
+            s_obj["plans"].append({
+                "id": plan.id, "scene": plan.scene_ar, "duration": plan.duration,
+                "model": plan.model, "tier": plan.tier, "respect_lock": plan.respect_lock,
+                "clip_path": clip_path, "approved": approved,
+            })
+        manifest["sequences"].append(s_obj)
+    return JSONResponse(manifest, headers={"Content-Disposition": "attachment; filename=hijra_manifest.json"})
+
+
+@app.get("/api/export/edl")
+async def export_edl(fps: int = 25):
+    from fastapi.responses import PlainTextResponse
+    proj = _load_project()
+    lines = ["TITLE:   HIJRA PROJECT", f"FCM: NON-DROP FRAME", ""]
+    edit_num = 1
+    rec_tc = 0
+    for seq in proj.sequences:
+        for plan in seq.plans:
+            dur_frames = plan.duration * fps
+            src_in  = _frames_to_tc(0, fps)
+            src_out = _frames_to_tc(dur_frames, fps)
+            rec_in  = _frames_to_tc(rec_tc, fps)
+            rec_out = _frames_to_tc(rec_tc + dur_frames, fps)
+            reel = plan.id.replace("-", "")[:8].ljust(8)
+            lines.append(f"{str(edit_num).zfill(3)}  {reel} V     C        {src_in} {src_out} {rec_in} {rec_out}")
+            lines.append(f"* FROM CLIP NAME: {plan.id}.mp4")
+            lines.append(f"* COMMENT: {plan.scene_ar}")
+            lines.append("")
+            edit_num += 1
+            rec_tc += dur_frames
+    content = "\n".join(lines)
+    return PlainTextResponse(content, headers={"Content-Disposition": "attachment; filename=hijra_project.edl", "Content-Type": "text/plain; charset=utf-8"})
+
+
+@app.get("/api/export/fcpxml")
+async def export_fcpxml(fps: int = 25):
+    from fastapi.responses import Response
+    proj = _load_project()
+    assets_xml = []
+    clips_xml = []
+    offset_frames = 0
+    for seq in proj.sequences:
+        for plan in seq.plans:
+            dur_frames = plan.duration * fps
+            rid = f"r_{plan.id.replace('-','_')}"
+            src = f"{plan.id}.mp4"
+            assets_xml.append(
+                f'    <asset id="{rid}" name="{plan.id}" src="file:///{src}" '
+                f'duration="{dur_frames}/{fps}s" hasVideo="1" hasAudio="0"/>'
+            )
+            clips_xml.append(
+                f'          <clip name="{plan.id}" ref="{rid}" '
+                f'offset="{offset_frames}/{fps}s" duration="{dur_frames}/{fps}s">\n'
+                f'            <!-- {plan.scene_ar} · {seq.id} -->\n'
+                f'          </clip>'
+            )
+            offset_frames += dur_frames
+    total = f"{offset_frames}/{fps}s"
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.11">
+  <resources>
+    <format id="r1" name="FFVideoFormat720p{fps}" frameDuration="1/{fps}s" width="1280" height="720"/>
+{chr(10).join(assets_xml)}
+  </resources>
+  <library>
+    <event name="Hijra Project">
+      <project name="Hijra Project">
+        <sequence duration="{total}" format="r1" tcStart="0/1s" tcFormat="NDF">
+          <spine>
+{chr(10).join(clips_xml)}
+          </spine>
+        </sequence>
+      </project>
+    </event>
+  </library>
+</fcpxml>"""
+    return Response(xml, media_type="application/xml",
+                    headers={"Content-Disposition": "attachment; filename=hijra_project.fcpxml"})
+
+
 # ── AI Draft endpoint ─────────────────────────────────────────────────────────
 
 class DraftBody(BaseModel):
     beat_text: str
     location_asset_id: str = ""
+    use_web_search: bool = False
+    characters: str = ""
+    places: str = ""
 
 
 @app.post("/api/draft/sequence")
 async def draft_sequence(body: DraftBody):
+    import re as _re
     import openai
 
     client = openai.AsyncOpenAI(api_key=os.environ.get("OPENAI_KEY") or os.environ.get("OPENAI_API_KEY"))
+
+    # Determine next available sequence ID
+    proj = _load_project()
+    max_seq_num = 0
+    taken_ids = []
+    for s in proj.sequences:
+        taken_ids.append(s.id)
+        m = _re.match(r"S(\d+)", s.id)
+        if m:
+            max_seq_num = max(max_seq_num, int(m.group(1)))
+    next_num = max_seq_num + 1
+    sid = f"S{str(next_num).zfill(3)}"
+
     system = (
-        "You are a cinematographer drafting a sequence for 'The Hijra' — a 7th-century Islamic epic. "
-        "Convert raw scene-beat text into structured JSON with:\n"
-        "  title_ar, description, primary_prompt, location_asset_id, characters_present, plans[]\n"
-        "Each plan: scene_ar, tier (A/B/C), priority (hero/normal/atmosphere), duration (6/8/10), "
-        "model (kling-fast), respect_lock (bool), plan_prompt.\n"
-        "plan_prompt: ≤50 words, cinematic, comply with respect rules (restricted figures from behind/silhouette only).\n"
-        "Return ONLY valid JSON."
+        "You are a cinematographer drafting ONE sequence for 'The Hijra' — a 7th-century Islamic epic. "
+        "Return structured JSON with EXACTLY these fields — no extra keys:\n"
+        f'{{"id":"{sid}","title_ar":"...","location":"...","description":"...","primary_prompt":"...",'
+        f'"plans":[{{"id":"{sid}P001","scene_ar":"...","tier":"A","priority":"hero","duration":8,'
+        '"model":"kling-fast","respect_lock":false,"plan_prompt":"...","notes":""}}]}}\n'
+        f'CRITICAL: id MUST be exactly "{sid}". '
+        + (f'Already-used IDs (never reuse): {", ".join(taken_ids)}. ' if taken_ids else '')
+        + "Plan IDs: <seq_id>P001, P002, etc. 2–6 plans. "
+        "tier=A/B/C. priority=hero/normal/atmosphere. duration=6/8/10. "
+        "respect_lock=true for restricted figures (Prophet ﷺ, companions shown directly). "
+        "plan_prompt ≤50 words, cinematic, specific framing/light/motion. "
+        "Return ONLY valid JSON — no prose."
     )
-    resp = await client.chat.completions.create(
-        model="gpt-4.1",
-        messages=[{"role": "system", "content": system}, {"role": "user", "content": body.beat_text}],
-        max_tokens=1200,
-        temperature=0.8,
-        response_format={"type": "json_object"},
+    user = "\n".join(filter(None, [
+        f"Characters in story: {body.characters}" if body.characters else "",
+        f"Key places: {body.places}" if body.places else "",
+        ("Search for accurate historical facts about this Hijra scene (622 CE), "
+         "the characters and places listed, before drafting. Use verified details.\n"
+         if body.use_web_search else ""),
+        f"Scene beat: {body.beat_text}",
+    ]))
+
+    raw = await _openai_text(
+        client, system, user, body.use_web_search,
+        model_chat="gpt-4.1", model_search="gpt-4o",
+        max_tokens=1400, json_mode=not body.use_web_search,
     )
     try:
-        result = json.loads(resp.choices[0].message.content)
+        result = json.loads(raw)
     except Exception:
-        result = {"error": "Parse failed", "raw": resp.choices[0].message.content}
+        import re
+        m = re.search(r"\{[\s\S]+\}", raw)
+        if m:
+            try:
+                result = json.loads(m.group())
+            except Exception:
+                result = {"error": "Parse failed", "raw": raw}
+        else:
+            result = {"error": "Parse failed", "raw": raw}
     return result
 
 

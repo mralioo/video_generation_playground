@@ -154,79 +154,9 @@ function complianceSubject(plan, seq, extra) {
   return [seq.primary_prompt, plan.plan_prompt, plan.transition ? plan.transition.cue : "", extra || ""].filter(Boolean).join(" ");
 }
 
-// ── Step 0: AI Draft ─────────────────────────────────────────────────
-function StepAiDraft({ plan, planId }) {
-  const toast = useToast();
-  const [brief, setBrief] = useWzState("");
-  const [busy, setBusy] = useWzState(false);
-  const [result, setResult] = useWzState(null);
-
-  const draft = async () => {
-    setBusy(true);
-    try {
-      const resp = await fetch((window.HIJRA_API_BASE || "") + "/api/plans/" + planId + "/ai-polish", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ brief: brief || null }),
-      });
-      const data = await resp.json();
-      setResult(data.polished || "");
-      toast("AI draft ready");
-    } catch (e) {
-      toast("Draft failed: " + e.message, "err");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const apply = () => {
-    plan.plan_prompt = result;
-    setResult(null);
-    toast("Applied — confirm in Prompt step");
-  };
-
-  return (
-    <div style={{ display: "grid", gap: 14 }}>
-      <div className="card card-pad" style={{ display: "grid", gap: 12 }}>
-        <div className="row" style={{ gap: 10 }}>
-          <Icon name="sparkles" size={15} style={{ color: "var(--ac-hi)" }} />
-          <div>
-            <div style={{ fontWeight: 600, fontSize: 13 }}>AI Draft — {plan.scene_ar}</div>
-            <div className="sec-sub">Paste a brief idea or leave blank to polish the existing prompt.</div>
-          </div>
-        </div>
-        <div className="field">
-          <span className="lbl">Brief (optional — leave blank to polish existing)</span>
-          <textarea rows={3} value={brief} onChange={(e) => setBrief(e.target.value)}
-            placeholder='e.g. "close-up hands counting gold coins, dim lamplight, nervous energy"' />
-        </div>
-        <div className="field">
-          <span className="lbl">Current plan prompt</span>
-          <textarea rows={3} className="mono-area" value={plan.plan_prompt || ""} readOnly />
-        </div>
-        <button className="btn primary" disabled={busy} onClick={draft}>
-          {busy ? <><span className="spinner" />Drafting...</> : <><Icon name="wand" size={14} />{brief ? "Draft from brief" : "Polish existing"}</>}
-        </button>
-      </div>
-      {result && (
-        <div className="card card-pad" style={{ display: "grid", gap: 10 }}>
-          <div className="between">
-            <div style={{ fontWeight: 600, fontSize: 13 }}>AI result</div>
-            <ComplianceBadge prompt={result} respectLock={plan.respect_lock} />
-          </div>
-          <div className="code">{result}</div>
-          <div className="row">
-            <button className="btn primary sm" onClick={apply}><Icon name="check" size={12} />Apply to plan</button>
-            <button className="btn ghost sm" onClick={() => setResult(null)}>Discard</button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
 
 // ── Wizard nav ───────────────────────────────────────────────────────
-const STEP_NAMES = ["AI Draft", "Prompt", "Keyframe", "Settings", "Generate"];
+const STEP_NAMES = ["Prompt", "Keyframe", "Settings", "Generate"];
 function WizardNav({ step, setStep, maxDone }) {
   return (
     <div className="steps">
@@ -592,4 +522,4 @@ function StepSettings({ plan, seq, main, settings, setSettings, planId, kf, setK
   );
 }
 
-Object.assign(window, { WizardNav, StepAiDraft, StepPrompt, StepSettings, cascadeBreakdown, resolveCascade, complianceSubject });
+Object.assign(window, { WizardNav, StepPrompt, StepSettings, cascadeBreakdown, resolveCascade, complianceSubject });

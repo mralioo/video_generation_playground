@@ -61,9 +61,9 @@ function PlanPage({ planId, setPlanId }) {
       .catch(() => {});
   }, [planId]);
   useAppEffect(() => { try { localStorage.setItem(LS, JSON.stringify({ step })); } catch (e) {} }, [step]);
-  // sync preselected refs → settings when entering step 3, only if model supports refs
+  // sync preselected refs → settings when entering step 2 (Settings), only if model supports refs
   useAppEffect(() => {
-    if (step === 3 && kf.preselected && kf.preselected.length > 0) {
+    if (step === 2 && kf.preselected && kf.preselected.length > 0) {
       const specNow = (window.HIJRA.VIDEO_MODELS || {})[settings.model] || {};
       if ((specNow.max_refs || 0) > 0) {
         setSettings((s) => ({ ...s, refs: [...kf.preselected] }));
@@ -72,22 +72,21 @@ function PlanPage({ planId, setPlanId }) {
   }, [step, planId]);
 
   const approve = (clip) => setClips((cs) => cs.map((c) => ({ ...c, approved: c.filename === clip.filename })));
-  const onGenerated = (rec) => { window.HIJRA.CLIPS[planId] = [...(window.HIJRA.CLIPS[planId] || []), rec]; setClips((cs) => [...cs, rec]); setStep(3); };
+  const onGenerated = (rec) => { window.HIJRA.CLIPS[planId] = [...(window.HIJRA.CLIPS[planId] || []), rec]; setClips((cs) => [...cs, rec]); };
 
   return (
     <div className="page" style={{ display: "grid", gap: 18 }}>
       <WizardNav step={step} setStep={setStep} />
       <div>
-        {step === 0 && <StepAiDraft planId={planId} plan={plan} />}
-        {step === 1 && <StepPrompt plan={plan} seq={seq} main={main} />}
-        {step === 2 && <ErrorBoundary><StepKeyframe planId={planId} kf={kf} setKf={setKf} mode={kfMode} /></ErrorBoundary>}
-        {step === 3 && <StepSettings plan={plan} seq={seq} main={main} settings={settings} setSettings={setSettings} planId={planId} kf={kf} setKf={setKf} />}
-        {step === 4 && <StepGenerate planId={planId} plan={plan} seq={seq} main={main} kf={kf} settings={settings} onGenerated={onGenerated} />}
+        {step === 0 && <StepPrompt plan={plan} seq={seq} main={main} />}
+        {step === 1 && <ErrorBoundary><StepKeyframe planId={planId} kf={kf} setKf={setKf} mode={kfMode} /></ErrorBoundary>}
+        {step === 2 && <StepSettings plan={plan} seq={seq} main={main} settings={settings} setSettings={setSettings} planId={planId} kf={kf} setKf={setKf} />}
+        {step === 3 && <StepGenerate planId={planId} plan={plan} seq={seq} main={main} kf={kf} settings={settings} onGenerated={onGenerated} />}
       </div>
       <div className="between" style={{ borderTop: "1px solid var(--line-soft)", paddingTop: 14 }}>
         <button className="btn" disabled={step === 0} onClick={() => setStep(step - 1)}><Icon name="arrowL" size={14} />Back</button>
-        <span className="lbl">Step {step + 1} of 5</span>
-        {step < 4
+        <span className="lbl">Step {step + 1} of 4</span>
+        {step < 3
           ? <button className="btn primary" onClick={() => setStep(step + 1)}>Next<Icon name="arrowR" size={14} /></button>
           : <span style={{ width: 80 }} />}
       </div>
@@ -112,7 +111,7 @@ function EmptyPlan() {
 function App() {
   const [t, setTweak] = useTweaks(TWEAK_DEFAULTS);
   window.__tweaks = t;
-  const [page, setPage] = useAppState("plan");
+  const [page, setPage] = useAppState("manage");
   const [planId, setPlanId] = useAppState(() => {
     const seqs = window.HIJRA.SEQUENCES;
     return seqs[0]?.plans[0]?.id || null;
@@ -132,7 +131,7 @@ function App() {
   useAppEffect(() => {
     const h = (e) => {
       if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
-      const map = { "1": "plan", "2": "assets", "3": "export", "4": "manage" };
+      const map = { "1": "manage", "2": "plan", "3": "assets", "4": "timeline" };
       if (map[e.key]) setPage(map[e.key]);
     };
     window.addEventListener("keydown", h);
@@ -153,10 +152,10 @@ function App() {
           ); })()}
         </Topbar>
         <div className="content">
+          {page === "manage" && <ManagePage onSelectPlan={(p) => { setPlanId(p); setPage("plan"); }} />}
           {page === "plan" && (planId ? <PlanPage planId={planId} setPlanId={setPlanId} /> : <EmptyPlan />)}
           {page === "assets" && <AssetsPage />}
-          {page === "export" && <ExportPage />}
-          {page === "manage" && <ManagePage />}
+          {page === "timeline" && <TimelinePage onSelectPlan={(p) => { setPlanId(p); setPage("plan"); }} />}
         </div>
       </div>
 
