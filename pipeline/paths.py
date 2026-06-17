@@ -35,3 +35,13 @@ def approved_path(plan_id: str, root: Path = Path(".")) -> Path:
 
 def raw_clips_dir(plan_id: str, root: Path = Path(".")) -> Path:
     return root / "raw_clips" / seq_id_of(plan_id) / plan_id
+
+
+def kf_slot_candidates_dir(plan_id: str, slot: str, root: Path = Path(".")) -> Path:
+    """slot: 'bg' | 'char'  → keyframes/<seq>/<plan>/bg/ or .../char/"""
+    return root / "keyframes" / seq_id_of(plan_id) / plan_id / slot
+
+
+def char_kf_path(plan_id: str, root: Path = Path(".")) -> Path:
+    """Selected character keyframe for a plan."""
+    return root / "keyframes" / seq_id_of(plan_id) / f"{plan_id}_char.png"

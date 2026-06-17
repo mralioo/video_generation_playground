@@ -1,30 +1,39 @@
 COMPOSE := docker compose
-IMAGE   := hijra-video-pipeline:latest
-NAME    := hijra-pipeline
 
-.PHONY: build run deploy restart stop logs shell clean
+.PHONY: build up down restart logs shell clean
 
 build:
 	$(COMPOSE) build
 
-run:
+up:
 	$(COMPOSE) up -d
-	@echo "Dashboard → http://localhost:8501"
+	@echo "Dashboard → http://localhost:3000"
 
-deploy: build run
+down:
+	$(COMPOSE) down
 
 restart:
 	$(COMPOSE) restart
-	@echo "Restarted. Dashboard → http://localhost:8501"
-
-stop:
-	$(COMPOSE) down
+	@echo "Restarted → http://localhost:3000"
 
 logs:
 	$(COMPOSE) logs -f
 
-shell:
-	docker exec -it $(NAME) bash
+logs-backend:
+	$(COMPOSE) logs -f backend
+
+shell-backend:
+	docker exec -it hijra-backend bash
 
 clean:
 	$(COMPOSE) down --rmi local --volumes --remove-orphans
+
+# Utilities (run outside Docker, needs .venv)
+export-edl:
+	python resolve_export.py --approved approved/ --out exports/resolve/
+
+assemble:
+	python assemble.py
+
+test:
+	python -m pytest tests/ -v

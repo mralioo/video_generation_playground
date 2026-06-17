@@ -36,7 +36,8 @@ from pipeline.cascade import cascade_breakdown, resolve_cascade, resolve_main  #
 from pipeline.compliance import RESTRICTED_FIGURES, check_compliance  # noqa: E402
 from pipeline.models import VIDEO_MODELS, IMG_MODELS, MOTION_PRESETS  # noqa: E402
 from pipeline.paths import (  # noqa: E402
-    approved_path, keyframe_candidates_dir, keyframe_path, raw_clips_dir, seq_id_of,
+    approved_path, char_kf_path, keyframe_candidates_dir, keyframe_path,
+    kf_slot_candidates_dir, raw_clips_dir, seq_id_of,
 )
 from pipeline.schema import PlanPrompt, Project, Sequence  # noqa: E402
 from migrate_csv_to_json import archive_and_reset  # noqa: E402
@@ -188,6 +189,12 @@ def save_keyframe_export(scene_id: str, scene_ar: str, model_key: str,
     }
     out_dir = EXPORTS_KF / seq_id
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Copy candidate PNGs alongside metadata
+    cands_dir = out_dir / f"{scene_id}_{ts}"
+    cands_dir.mkdir(parents=True, exist_ok=True)
+    for p in paths:
+        shutil.copy2(p, cands_dir / p.name)
+    record["candidates_export_dir"] = str(cands_dir.relative_to(ROOT))
     jpath = out_dir / f"{scene_id}_{model_key}_{ts}.json"
     jpath.write_text(json.dumps(record, indent=2, ensure_ascii=False))
     return jpath
@@ -286,8 +293,23 @@ def fal_upload_path(path: Path) -> str:
     return fal_client.upload_file(path)
 
 
-def generate_keyframe_candidates(scene_id: str, prompt: str, negative: str,
-                                   model_key: str, n: int) -> list[Path]:
+def generate_slot_image(
+    scene_id: str,
+    slot: str,          # "bg" | "char"
+    prompt: str,
+    model_key: str,
+    negative: str = "",
+    ref_image_path: Path | None = None,
+    n: int = 2,
+) -> tuple[list[Path], dict]:
+    """
+    Generate N still-image candidates for one keyframe slot.
+    Returns (saved_paths, args_sent) so the caller can display the request.
+
+    slot "bg"   — empty background/place scene (no people).
+    slot "char" — character portrait in the described act.
+    ref_image_path — optional local file to upload as image reference (bg slot only).
+    """
     p = _strip_camera(prompt)
     if not p.endswith("."):
         p += "."
@@ -296,20 +318,22 @@ def generate_keyframe_candidates(scene_id: str, prompt: str, negative: str,
     spec = IMG_MODELS[model_key]
     args: dict = {"prompt": p, **spec["params"]}
 
-    # num_images param: Recraft V3 doesn't support batch — will return 1 per call
-    if "size" not in spec["params"]:  # Recraft uses "size", others use num_images
+    # Recraft uses "size" not num_images; batch not supported there
+    if "size" not in spec["params"]:
         args["num_images"] = n
 
     if negative and spec.get("supports_negative"):
         args["negative_prompt"] = negative
 
+    # Upload and attach reference image if model supports it
+    if ref_image_path and ref_image_path.exists() and spec.get("supports_ref_image"):
+        ref_url = fal_upload_path(ref_image_path)
+        args[spec["ref_image_param"]] = ref_url
+
     result = fal_client.subscribe(spec["endpoint"], arguments=args)
 
-    # Normalise response: most fal models return {"images": [{"url": ...}]};
-    # Gemini (nano-banana) returns the same convention via fal wrapper.
     images = result.get("images") or []
-
-    out_dir = keyframe_candidates_dir(scene_id, ROOT)
+    out_dir = kf_slot_candidates_dir(scene_id, slot, ROOT)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = []
     for i, img in enumerate(images, 1):
@@ -319,18 +343,22 @@ def generate_keyframe_candidates(scene_id: str, prompt: str, negative: str,
         dest = out_dir / f"{i:02d}.png"
         dest.write_bytes(httpx.get(url, timeout=60).content)
         paths.append(dest)
-    return paths
+    return paths, args
 
 
 def generate_video(scene_row: dict, model_key: str, duration: int,
                    prompt: str, negative: str,
                    keyframe_path: Path | None,
                    extra_keyframe_paths: list[Path],
-                   ref_urls: list[str]) -> dict:
+                   ref_urls: list[str],
+                   char_kf_path: Path | None = None,
+                   transition_kf_path: Path | None = None) -> dict:
     """
-    keyframe_path        — starting frame (slot 0), or None for T2V.
-    extra_keyframe_paths — additional keyframes used as style refs (slots 1-n, ref mode only).
-    ref_urls             — CDN ref URLs already selected by the user (fill remaining slots).
+    keyframe_path        — BG starting frame (start_image_url / slot 0), or None for T2V.
+    extra_keyframe_paths — legacy; unused in 3-slot mode (kept for API compat).
+    ref_urls             — CDN ref URLs already selected by the user.
+    char_kf_path         — character portrait keyframe → @Element1 (match appearance/clothing).
+    transition_kf_path   — final frame of preceding plan → @Element2 (visual continuity).
     """
     spec = VIDEO_MODELS[model_key]
     sid  = scene_row["id"]
@@ -338,30 +366,42 @@ def generate_video(scene_row: dict, model_key: str, duration: int,
     ref_style   = spec.get("ref_style")       # None | "image_urls" | "elements"
     kf_param    = spec.get("keyframe_param", "image_url")
 
-    # Upload starting keyframe
+    # Upload BG (starting frame)
     keyframe_url: str | None = None
     if keyframe_path and keyframe_path.exists():
-        with st.spinner("Uploading keyframe…"):
+        with st.spinner("Uploading background keyframe…"):
             keyframe_url = fal_upload_path(keyframe_path)
 
-    # Upload extra keyframes (ref mode only)
-    extra_kf_urls: list[str] = []
-    if extra_keyframe_paths and spec["supports_refs"]:
-        with st.spinner(f"Uploading {len(extra_keyframe_paths)} extra keyframe(s)…"):
-            for ekp in extra_keyframe_paths:
-                if ekp.exists():
-                    extra_kf_urls.append(fal_upload_path(ekp))
+    # Upload character portrait ref (@Element1)
+    char_kf_url: str | None = None
+    if char_kf_path and char_kf_path.exists() and spec["supports_refs"]:
+        with st.spinner("Uploading character keyframe…"):
+            char_kf_url = fal_upload_path(char_kf_path)
 
-    # Effective refs: extra KFs first (closest to keyframe style), then CDN refs
-    effective_refs = (extra_kf_urls + ref_urls) if spec["supports_refs"] else []
+    # Upload transition keyframe (@Element2 — previous plan's last frame)
+    transition_kf_url: str | None = None
+    if transition_kf_path and transition_kf_path.exists() and spec["supports_refs"]:
+        with st.spinner("Uploading transition keyframe (previous plan)…"):
+            transition_kf_url = fal_upload_path(transition_kf_path)
+
+    # Effective refs: char first (@Element1), transition second (@Element2), then CDN refs
+    if spec["supports_refs"]:
+        effective_refs = (
+            ([char_kf_url] if char_kf_url else [])
+            + ([transition_kf_url] if transition_kf_url else [])
+            + ref_urls
+        )
+    else:
+        effective_refs = []
 
     # Choose endpoint + build args based on ref_style
     if ref_style == "image_urls" and effective_refs:
-        # Seedance-style: keyframe + refs all go into image_urls list
         endpoint = spec["endpoint_ref"]
         image_urls = ([keyframe_url] + effective_refs)[:9] if keyframe_url else effective_refs[:9]
+        annotation = _ref_annotation(ref_style, keyframe_url, effective_refs,
+                                     char_kf_url, transition_kf_url)
         args: dict = {
-            "prompt": prompt + " @Image1 defines visual style and lighting.",
+            "prompt": prompt + annotation,
             "duration": spec["duration_type"](duration),
             "image_urls": image_urls,
             "resolution": "720p",
@@ -370,13 +410,15 @@ def generate_video(scene_row: dict, model_key: str, duration: int,
         }
         mode = "ref"
     elif ref_style == "elements" and effective_refs:
-        # Kling-style: keyframe → start_image_url, refs → elements[].reference_image_urls
         endpoint = spec["endpoint_ref"] or spec["endpoint_i2v"]
+        clipped_refs = effective_refs[:spec["max_refs"]]
+        annotation = _ref_annotation(ref_style, keyframe_url, clipped_refs,
+                                     char_kf_url, transition_kf_url)
         args = {
-            "prompt": prompt + " @Element1 defines the visual style and character appearance.",
+            "prompt": prompt + annotation,
             "duration": spec["duration_type"](duration),
             "generate_audio": False,
-            "elements": [{"reference_image_urls": effective_refs[:spec["max_refs"]]}],
+            "elements": [{"reference_image_urls": clipped_refs}],
         }
         if keyframe_url:
             args[kf_param] = keyframe_url
@@ -394,7 +436,6 @@ def generate_video(scene_row: dict, model_key: str, duration: int,
     if negative and spec["supports_negative"]:
         args["negative_prompt"] = negative
 
-    # Model-specific extra parameters (e.g. resolution for Wan 2.2)
     if spec.get("extra_args"):
         args.update(spec["extra_args"])
 
@@ -410,6 +451,10 @@ def generate_video(scene_row: dict, model_key: str, duration: int,
     out_path = out_dir / f"{sid}_{model_key}_{timestamp}.mp4"
     out_path.write_bytes(httpx.get(video_url, timeout=300).content)
 
+    exp_vid_dir = EXPORTS_VID / seq_id_of(sid)
+    exp_vid_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(out_path, exp_vid_dir / out_path.name)
+
     record = {
         "version": 1,
         "scene_id": sid,
@@ -422,9 +467,12 @@ def generate_video(scene_row: dict, model_key: str, duration: int,
         "duration_s": duration,
         "prompt": prompt,
         "negative_prompt": negative,
-        "keyframe_path": str(keyframe_path) if keyframe_path else "",
-        "keyframe_url": keyframe_url or "",
-        "extra_keyframe_paths": [str(p) for p in extra_keyframe_paths],
+        "bg_kf_path": str(keyframe_path) if keyframe_path else "",
+        "bg_kf_url": keyframe_url or "",
+        "char_kf_path": str(char_kf_path) if char_kf_path else "",
+        "char_kf_url": char_kf_url or "",
+        "transition_kf_path": str(transition_kf_path) if transition_kf_path else "",
+        "transition_kf_url": transition_kf_url or "",
         "ref_urls": effective_refs,
         "cost_usd": cost,
         "elapsed_s": elapsed,
@@ -438,6 +486,70 @@ def generate_video(scene_row: dict, model_key: str, duration: int,
     return record
 
 
+# ─── Transition / ref-annotation helpers ────────────────────────────────────
+
+def _prev_plan_keyframe(sid: str, sequence: Sequence) -> Path | None:
+    """Return the selected keyframe of the plan immediately before sid in the sequence."""
+    plan_ids = [p.id for p in sequence.plans]
+    try:
+        idx = plan_ids.index(sid)
+    except ValueError:
+        return None
+    if idx == 0:
+        return None
+    kf = keyframe_path(plan_ids[idx - 1], ROOT)
+    return kf if kf.exists() else None
+
+
+def _ref_annotation(ref_style: str, keyframe_url: str | None,
+                     effective_refs: list[str],
+                     char_kf_url: str | None,
+                     transition_kf_url: str | None) -> str:
+    """
+    Build the @ImageN / @ElementN annotation appended to the prompt.
+
+    image_urls style: @Image1 = KF start frame, @Image2+ = effective_refs
+    elements style:   @Element1 = char portrait, @Element2 = transition frame, etc.
+    """
+    if not effective_refs:
+        return ""
+    parts: list[str] = []
+    if ref_style == "image_urls":
+        slot = 1
+        if keyframe_url:
+            parts.append(f"@Image{slot} is the background starting frame of this shot")
+            slot += 1
+        for url in effective_refs:
+            if char_kf_url and url == char_kf_url:
+                parts.append(
+                    f"@Image{slot} is the character portrait"
+                    " — match this character's appearance and clothing exactly"
+                )
+            elif transition_kf_url and url == transition_kf_url:
+                parts.append(
+                    f"@Image{slot} is the final frame of the preceding shot"
+                    " — ensure seamless visual continuity from it"
+                )
+            else:
+                parts.append(f"@Image{slot} is a visual style reference")
+            slot += 1
+    elif ref_style == "elements":
+        for slot, url in enumerate(effective_refs, start=1):
+            if char_kf_url and url == char_kf_url:
+                parts.append(
+                    f"@Element{slot} is the character portrait"
+                    " — match this character's appearance and clothing exactly"
+                )
+            elif transition_kf_url and url == transition_kf_url:
+                parts.append(
+                    f"@Element{slot} is the final frame of the preceding shot"
+                    " — ensure seamless visual continuity from it"
+                )
+            else:
+                parts.append(f"@Element{slot} is a visual style reference")
+    return (". " + ". ".join(parts) + ".") if parts else ""
+
+
 # ─── CSV → PlanPrompt recovery ───────────────────────────────────────────────
 
 def _plan_from_csv_row(row: dict) -> PlanPrompt:
@@ -448,7 +560,7 @@ def _plan_from_csv_row(row: dict) -> PlanPrompt:
         tier=row.get("tier", "A") or "A",
         priority=row.get("priority", "normal") or "normal",
         respect_lock=row.get("respect_lock", "no").lower() == "yes",
-        model=row.get("model", "seedance-v1.5-fast") or "seedance-v1.5-fast",
+        model=row.get("model", "kling-fast") or "kling-fast",
         duration=int(row.get("duration", 8) or 8),
         image_path=row.get("image_path", ""),
         ref_urls=ref_urls,
@@ -495,7 +607,6 @@ def _recover_orphaned_plans(project: Project, all_rows: list[dict]) -> bool:
 # ─── Sidebar ─────────────────────────────────────────────────────────────────
 
 def render_sidebar(project: Project | None, rows: list[dict]) -> dict | None:
-    st.sidebar.title("🎬 Hijra Dashboard")
     rows_by_id = {r["id"]: r for r in rows}
 
     # Stats bar
@@ -812,109 +923,282 @@ def _available_keyframes(sid: str) -> list[tuple[str, Path]]:
     return avail
 
 
-def _step_keyframe(sid: str, row: dict, plan):
-    kf_selected = keyframe_path(sid, ROOT)
-    cands_dir   = keyframe_candidates_dir(sid, ROOT)
-    candidates  = sorted(cands_dir.glob("*.png")) if cands_dir.exists() else []
-    base_prompt = plan.cascade_resolved or row.get("prompt", "")
+def _image_pool(sid: str) -> list[tuple[str, Path]]:
+    """All assignable images: refs/ subfolders + slot candidates + old-style candidates."""
+    imgs: list[tuple[str, Path]] = []
+    refs_root = ROOT / "refs"
+    if refs_root.exists():
+        for folder in sorted(refs_root.iterdir()):
+            if folder.is_dir() and not folder.name.startswith("."):
+                for img in sorted(folder.glob("*.jpg")) + sorted(folder.glob("*.png")) \
+                           + sorted(folder.glob("*.webp")):
+                    imgs.append((f"refs · {folder.name}", img))
+    for slot in ("bg", "char"):
+        cands = kf_slot_candidates_dir(sid, slot, ROOT)
+        if cands.exists():
+            for img in sorted(cands.glob("*.png")) + sorted(cands.glob("*.jpg")) \
+                       + sorted(cands.glob("*.webp")):
+                imgs.append((f"kf · {slot}", img))
+    old_cands = keyframe_candidates_dir(sid, ROOT)
+    if old_cands.exists():
+        for img in sorted(old_cands.glob("*.png")):
+            imgs.append(("kf · candidates", img))
+    return imgs
 
-    locked = plan.respect_lock or row.get("respect_lock", "no") == "yes"
-    if locked:
-        st.warning("🔒 **respect_lock** — this plan requires an approved keyframe before it can be animated.")
 
-    # Selected keyframe display
-    if kf_selected.exists():
-        st.success("Current selected keyframe:")
-        st.image(str(kf_selected), width="stretch")
-        st.caption(str(kf_selected.relative_to(ROOT)))
+def _slot_zone(sid: str, slot: str, title: str, api_role: str,
+               current: Path | None, picking: str) -> None:
+    """Render one slot drop zone. Handles Place / Clear / show image."""
+    st.markdown(f"**{title}**")
+    st.caption(f"`{api_role}`")
+    if current and current.exists():
+        st.image(str(current), use_container_width=True)
+        st.caption(f"`{current.name}`")
     else:
-        st.warning("No keyframe selected yet — generate candidates below.")
-
-    st.divider()
-
-    # Generate candidates
-    with st.expander("⚙️ Generate new candidates", expanded=not bool(candidates)):
-        model_keys = list(IMG_MODELS.keys())
-        default_kf_model = "nano-banana-pro"
-        default_idx = model_keys.index(default_kf_model) if default_kf_model in model_keys else 0
-        kf_model = st.selectbox(
-            "Image model",
-            model_keys,
-            index=default_idx,
-            format_func=lambda k: IMG_MODELS[k]["label"],
-            key=f"kfm_{sid}",
+        st.markdown(
+            "<div style='border:2px dashed #555;border-radius:8px;"
+            "height:140px;display:flex;align-items:center;"
+            "justify-content:center;color:#888'>empty</div>",
+            unsafe_allow_html=True,
         )
-
-        # Cost table for all models
-        with st.expander("💰 Model comparison", expanded=False):
-            import pandas as pd
-            rows_tbl = [
-                {
-                    "Model": v["label"].split("(")[0].strip(),
-                    "Cost/img": f"${v['cost']:.3f}",
-                    "Cost×4": f"${v['cost']*4:.3f}",
-                    "Note": v.get("note", ""),
-                }
-                for v in IMG_MODELS.values()
-            ]
-            st.dataframe(pd.DataFrame(rows_tbl), use_container_width=True, hide_index=True)
-
-        n_cands = st.slider("Number of candidates", 1, 4, 4, key=f"nc_{sid}")
-        cost_est = IMG_MODELS[kf_model]["cost"] * n_cands
-        st.caption(f"Estimated cost: ~**${cost_est:.3f}**  ({n_cands} × ${IMG_MODELS[kf_model]['cost']:.3f}/img)")
-
-        fal_key = os.getenv("FAL_KEY", "")
-        if not FAL_AVAILABLE:
-            st.error("fal_client not installed.")
-        elif not fal_key or fal_key.startswith("your_"):
-            st.error("FAL_KEY not set in .env")
-        else:
-            if st.button(f"🎨 Generate {n_cands} candidates", key=f"gkf_{sid}",
-                          type="primary"):
-                with st.spinner(f"Generating {n_cands} images via {IMG_MODELS[kf_model]['label']}…"):
-                    try:
-                        os.environ["FAL_KEY"] = fal_key
-                        paths = generate_keyframe_candidates(
-                            sid,
-                            base_prompt,
-                            row.get("negative_prompt", ""),
-                            kf_model, n_cands,
-                        )
-                        if paths:
-                            save_keyframe_export(
-                                sid, row.get("scene_ar", ""),
-                                kf_model, base_prompt,
-                                row.get("negative_prompt", ""),
-                                n_cands, paths,
-                            )
-                        st.toast(f"✓ {len(paths)} candidates generated", icon="🎨")
-                        st.rerun()
-                    except Exception as e:
-                        st.error(f"Generation failed: {e}")
-
-    # Display candidates with select buttons
-    if candidates:
-        st.subheader(f"Candidates ({len(candidates)})")
-        cols = st.columns(min(4, len(candidates)))
-        for i, cp in enumerate(candidates):
-            with cols[i % 4]:
-                st.image(str(cp), width="stretch",
-                          caption=f"#{i+1}  ({cp.stat().st_size // 1024} KB)")
-                if st.button(f"✓ Use #{i+1}", key=f"sk_{sid}_{i}",
-                              use_container_width=True):
-                    shutil.copy2(cp, kf_selected)
-                    # Update CSV image_path
+    if picking:
+        if st.button(f"⬇ Place here", key=f"place_{slot}_{sid}",
+                     use_container_width=True, type="primary"):
+            p = Path(picking)
+            dst_map = {"bg": keyframe_path(sid, ROOT), "char": char_kf_path(sid, ROOT)}
+            if slot in dst_map:
+                dst = dst_map[slot]
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(p, dst)
+                st.session_state[f"kf_slot_{slot}_{sid}"] = str(dst)
+                if slot == "bg":
                     rows_all = load_csv()
                     for r in rows_all:
                         if r["id"] == sid:
-                            r["image_path"] = str(kf_selected.relative_to(ROOT))
+                            r["image_path"] = str(dst.relative_to(ROOT))
                     save_csv(rows_all)
-                    st.toast(f"Keyframe #{i+1} selected and CSV updated.", icon="✅")
-                    st.rerun()
+            else:
+                st.session_state[f"kf_slot_{slot}_{sid}"] = picking
+            st.session_state[f"kf_picking_{sid}"] = ""
+            st.rerun()
+    else:
+        if current and st.button("✕ Clear", key=f"clear_{slot}_{sid}",
+                                  use_container_width=True):
+            st.session_state[f"kf_slot_{slot}_{sid}"] = ""
+            st.rerun()
 
-    if not _available_keyframes(sid):
-        st.caption("No keyframes yet — once generated, pick the starting frame "
-                   "and any style references in the **Video settings** step.")
+
+def _step_keyframe(sid: str, row: dict, plan, sequence: Sequence):
+    """
+    Pick-and-place keyframe assignment:
+    1. Image pool  — all refs/ images + generated candidates, small thumbnails
+    2. Click image → "carrying" state
+    3. Click slot  → places image into BG / CHAR / PREV slot
+    4. Generate    — collapsed panels to create new candidates (added to pool)
+    """
+    locked = plan.respect_lock or row.get("respect_lock", "no") == "yes"
+    if locked:
+        st.warning("🔒 **respect_lock** — approved keyframe required before animation.")
+
+    fal_key     = os.getenv("FAL_KEY", "")
+    base_prompt = plan.cascade_resolved or row.get("prompt", "")
+    negative    = row.get("negative_prompt", "")
+    clean       = _strip_camera(base_prompt)
+
+    bg_prompt = (
+        clean.split(".")[0] + ". "
+        "Empty scene, no people, no characters, no figures. "
+        "Cinematic wide establishing shot. "
+        "Dramatic natural lighting, photorealistic environment."
+    )
+    char_prompt = (
+        clean + " "
+        "Close-up cinematic portrait. "
+        "Character shown from behind or as silhouette per respect rules. "
+        "Dramatic lighting, photorealistic."
+    )
+
+    # ── Resolve current slot assignments ──────────────────────────────────
+    _bg_file   = keyframe_path(sid, ROOT)
+    _char_file = char_kf_path(sid, ROOT)
+    _bg_ss     = st.session_state.get(f"kf_slot_bg_{sid}", "")
+    _char_ss   = st.session_state.get(f"kf_slot_char_{sid}", "")
+    bg_current: Path | None   = (Path(_bg_ss) if _bg_ss and Path(_bg_ss).exists()
+                                  else (_bg_file if _bg_file.exists() else None))
+    char_current: Path | None = (Path(_char_ss) if _char_ss and Path(_char_ss).exists()
+                                  else (_char_file if _char_file.exists() else None))
+    prev_kf = _prev_plan_keyframe(sid, sequence)
+    picking = st.session_state.get(f"kf_picking_{sid}", "")
+
+    # ── Carrying banner ────────────────────────────────────────────────────
+    if picking and Path(picking).exists():
+        bc1, bc2 = st.columns([1, 6])
+        bc1.image(str(picking), width=80)
+        bc2.info(f"**Carrying:** `{Path(picking).name}`  —  click a slot below to place it, "
+                 f"or click another image to switch.")
+        if bc2.button("✕ Cancel", key=f"cancel_pick_{sid}"):
+            st.session_state[f"kf_picking_{sid}"] = ""
+            st.rerun()
+    else:
+        st.caption("👇 Click any image below to pick it up, then click a slot to place it.")
+
+    # ── 3 slot zones ──────────────────────────────────────────────────────
+    z1, z2, z3 = st.columns(3)
+    with z1:
+        _slot_zone(sid, "bg",   "🏛 BACKGROUND / PLACE", "start_image_url",
+                   bg_current,   picking)
+    with z2:
+        _slot_zone(sid, "char", "👤 CHARACTER & ACT",    "@Element1",
+                   char_current, picking)
+    with z3:
+        st.markdown("**⬅ PREVIOUS PLAN FRAME**")
+        st.caption("`@Element2` — visual continuity bridge")
+        if prev_kf:
+            st.image(str(prev_kf), use_container_width=True)
+            st.caption(f"`{prev_kf.name}`")
+            st.checkbox(
+                "Include for transition",
+                value=st.session_state.get(f"use_trans_{sid}", False),
+                key=f"use_trans_{sid}",
+            )
+        else:
+            st.markdown(
+                "<div style='border:2px dashed #555;border-radius:8px;"
+                "height:140px;display:flex;align-items:center;"
+                "justify-content:center;color:#888'>auto — no preceding plan</div>",
+                unsafe_allow_html=True,
+            )
+
+    st.divider()
+
+    # ── Image pool ─────────────────────────────────────────────────────────
+    pool = _image_pool(sid)
+    if pool:
+        # Group by category label
+        from itertools import groupby
+        pool_by_cat: dict[str, list[tuple[str, Path]]] = {}
+        for label, path in pool:
+            pool_by_cat.setdefault(label, []).append((label, path))
+
+        st.markdown("#### 🖼 Image pool — click to pick, then place into a slot")
+        for cat, items in pool_by_cat.items():
+            with st.expander(f"**{cat}** ({len(items)} images)", expanded=True):
+                n_cols = min(8, len(items))
+                cols = st.columns(n_cols)
+                for i, (_, img_path) in enumerate(items):
+                    with cols[i % n_cols]:
+                        is_picked = str(img_path) == picking
+                        if is_picked:
+                            st.markdown(
+                                "<div style='border:3px solid #22c55e;"
+                                "border-radius:6px;padding:2px'>",
+                                unsafe_allow_html=True,
+                            )
+                        st.image(str(img_path), use_container_width=True,
+                                  caption=img_path.stem[:14])
+                        if is_picked:
+                            st.markdown("</div>", unsafe_allow_html=True)
+                        btn_lbl  = "✓ picked" if is_picked else "pick"
+                        btn_type = "primary" if is_picked else "secondary"
+                        if st.button(btn_lbl, key=f"pick_{sid}_{cat}_{i}",
+                                     use_container_width=True, type=btn_type):
+                            st.session_state[f"kf_picking_{sid}"] = (
+                                "" if is_picked else str(img_path)
+                            )
+                            st.rerun()
+    else:
+        st.info("No images in pool yet — generate candidates below or add images to `refs/`.")
+
+    st.divider()
+
+    # ── Generate panels (collapsed by default) ────────────────────────────
+    with st.expander("🎨 Generate BACKGROUND / PLACE candidates", expanded=False):
+        st.caption("Empty scene, no people → feeds BG slot.")
+        refs_idx     = load_refs_index()
+        ref_str      = row.get("ref_urls", "").strip()
+        ref_urls_all = [u.strip() for u in ref_str.split("|") if u.strip()] if ref_str else []
+        bg_ref_path: Path | None = None
+        if ref_urls_all:
+            ref_labels = ["None"] + [
+                (url_to_local(u, refs_idx).name if url_to_local(u, refs_idx) else f"CDN {i+1}")
+                for i, u in enumerate(ref_urls_all)
+            ]
+            ref_sel = st.selectbox("Location reference image", ref_labels,
+                                    key=f"bg_ref_sel_{sid}")
+            if ref_sel != "None":
+                ref_idx = ref_labels.index(ref_sel) - 1
+                local   = url_to_local(ref_urls_all[ref_idx], refs_idx)
+                if local and local.exists():
+                    bg_ref_path = local
+                    st.image(str(local), width=120, caption="Location ref")
+        _gen_candidates_ui(sid, "bg", bg_prompt, negative, bg_ref_path, fal_key)
+
+    with st.expander("🎨 Generate CHARACTER & ACT candidates", expanded=False):
+        st.caption("Character portrait in the described action → feeds CHAR slot.")
+        _gen_candidates_ui(sid, "char", char_prompt, negative, None, fal_key)
+
+
+def _gen_candidates_ui(sid: str, slot: str, prompt: str, negative: str,
+                        ref_image_path: Path | None, fal_key: str):
+    """Compact generate UI inside an expander — no slot assignment (pool handles it)."""
+    import pandas as pd
+
+    model_keys = list(IMG_MODELS.keys())
+    def_model  = "nano-banana-pro" if "nano-banana-pro" in model_keys else model_keys[0]
+    c1, c2, c3, c4 = st.columns([3, 1, 1, 2])
+    with c1:
+        model_key = st.selectbox("Model", model_keys,
+                                  index=model_keys.index(def_model),
+                                  format_func=lambda k: IMG_MODELS[k]["label"],
+                                  key=f"kfm_{slot}_{sid}",
+                                  label_visibility="collapsed")
+    with c2:
+        n_cands = st.number_input("N", 1, 4, 2, key=f"nc_{slot}_{sid}",
+                                   label_visibility="collapsed")
+    with c3:
+        spec = IMG_MODELS[model_key]
+        st.caption(f"~${spec['cost'] * n_cands:.3f}")
+    with c4:
+        do_gen = False
+        if FAL_AVAILABLE and fal_key and not fal_key.startswith("your_"):
+            do_gen = st.button(f"🎨 Generate", key=f"gkf_{slot}_{sid}",
+                               type="primary", use_container_width=True)
+        else:
+            st.error("FAL_KEY missing")
+
+    if ref_image_path and ref_image_path.exists():
+        st.caption(f"🖼 Ref: `{ref_image_path.name}`" +
+                   ("" if spec.get("supports_ref_image")
+                    else " ⚠ (model ignores ref — prompt only)"))
+
+    with st.expander("📝 Prompt", expanded=False):
+        st.text_area("", prompt, height=80, disabled=True, key=f"kfprompt_{slot}_{sid}")
+
+    if do_gen:
+        ref_path = (ref_image_path if ref_image_path and ref_image_path.exists()
+                    and spec.get("supports_ref_image") else None)
+        with st.spinner("Generating…"):
+            try:
+                os.environ["FAL_KEY"] = fal_key
+                paths, args_sent = generate_slot_image(
+                    sid, slot, prompt, model_key, negative, ref_path, int(n_cands),
+                )
+                if paths:
+                    save_keyframe_export(sid, "", model_key, prompt, negative,
+                                         int(n_cands), paths)
+                st.session_state[f"kf_last_request_{slot}_{sid}"] = {
+                    "endpoint": IMG_MODELS[model_key]["endpoint"], "args": args_sent,
+                }
+                st.toast(f"✓ {len(paths)} candidates — pick from pool above", icon="🎨")
+                st.rerun()
+            except Exception as e:
+                st.error(f"Generation failed: {e}")
+
+    last_req = st.session_state.get(f"kf_last_request_{slot}_{sid}")
+    if last_req:
+        with st.expander("📤 Last API request", expanded=False):
+            st.markdown(f"**Endpoint:** `{last_req['endpoint']}`")
+            st.json(last_req["args"])
 
 
 def _keyframe_selection_state(sid: str, avail_kfs: list[tuple[str, Path]]) -> tuple[Path | None, list[Path]]:
@@ -937,7 +1221,7 @@ def _ref_selection_state(sid: str, ref_urls_all: list[str], max_refs: int) -> li
 
 def _step_video_settings(sid: str, row: dict, plan, main, locked: bool):
     model_keys = list(VIDEO_MODELS.keys())
-    plan_model = row.get("model", "seedance-v1.5-fast")
+    plan_model = row.get("model", "kling-fast")
     if plan_model not in VIDEO_MODELS:
         plan_model = model_keys[0]
     refs_idx = load_refs_index()
@@ -1195,9 +1479,9 @@ def _step_video_settings(sid: str, row: dict, plan, main, locked: bool):
 def _step_review_generate(sid: str, row: dict, plan, sequence: Sequence, main, locked: bool):
     refs_idx = load_refs_index()
 
-    model_key = st.session_state.get(f"vm_{sid}", row.get("model", "seedance-v1.5-fast"))
+    model_key = st.session_state.get(f"vm_{sid}", row.get("model", "kling-fast"))
     if model_key not in VIDEO_MODELS:
-        model_key = "seedance-v1.5-fast"
+        model_key = "kling-fast"
     duration = st.session_state.get(f"vd_{sid}", min(int(row.get("duration", 8)), 10))
     final_prompt = st.session_state.get(f"final_prompt_{sid}") or resolve_cascade(plan, sequence, main)
     negative = st.session_state.get(f"vn_{sid}", row.get("negative_prompt", ""))
@@ -1241,27 +1525,63 @@ def _step_review_generate(sid: str, row: dict, plan, sequence: Sequence, main, l
         for v in compliance.violations:
             st.error(f"⚠ {v}")
 
-    # ── Keyframes (selections made in Video settings) ──────────────────────
-    avail_kfs = _available_keyframes(sid)
-    keyframe_for_gen, extra_kf_paths = _keyframe_selection_state(sid, avail_kfs)
+    # ── 3-slot keyframe system ────────────────────────────────────────────────
+    # Read slots from session state (set by _step_keyframe) falling back to files
+    _bg_kf_file   = keyframe_path(sid, ROOT)
+    _char_kf_file = char_kf_path(sid, ROOT)
+    bg_kf: Path | None = (
+        st.session_state.get(f"kf_slot_bg_{sid}")
+        or (_bg_kf_file if _bg_kf_file.exists() else None)
+    )
+    char_kf: Path | None = (
+        st.session_state.get(f"kf_slot_char_{sid}")
+        or (_char_kf_file if _char_kf_file.exists() else None)
+    )
+    prev_kf = _prev_plan_keyframe(sid, sequence) if supports_refs else None
 
-    st.subheader("Keyframes")
-    if keyframe_for_gen is None:
-        if locked:
-            st.error("🔒 respect_lock — go back to **Video settings** and select a keyframe "
-                      "(or generate one in **Keyframe**).")
+    st.subheader("Keyframe slots")
+    slot_col1, slot_col2, slot_col3 = st.columns(3)
+
+    with slot_col1:
+        st.markdown("**BG / Place** *(start_image_url)*")
+        if bg_kf and bg_kf.exists():
+            st.image(str(bg_kf), use_container_width=True)
+            st.caption(f"`{bg_kf.name}`")
         else:
-            st.caption("No keyframe selected → text-to-video mode.")
-    else:
-        kf_cols = st.columns(min(4, 1 + len(extra_kf_paths)))
-        kf_cols[0].image(str(keyframe_for_gen), width="stretch", caption="Starting frame")
-        for i, p in enumerate(extra_kf_paths, 1):
-            kf_cols[i % len(kf_cols)].image(str(p), width="stretch", caption=f"Extra ref {i}")
+            if locked:
+                st.error("🔒 Required — go back to **Keyframe** step.")
+            else:
+                st.caption("None → text-to-video mode.")
 
-    # ── Reference images (selections made in Video settings) ───────────────
+    with slot_col2:
+        st.markdown("**Character & Act** *(@Element1)*")
+        if char_kf and char_kf.exists():
+            st.image(str(char_kf), use_container_width=True)
+            st.caption(f"`{char_kf.name}`")
+        else:
+            st.caption("None — go back to **Keyframe** to generate character portrait.")
+
+    with slot_col3:
+        st.markdown("**Prev Plan Frame** *(@Element2)*")
+        if prev_kf:
+            st.image(str(prev_kf), use_container_width=True)
+            use_transition = st.checkbox(
+                "Include for transition",
+                value=st.session_state.get(f"use_trans_{sid}", False),
+                key=f"use_trans_{sid}",
+            )
+            if use_transition:
+                st.caption("Will be sent as @Element2 — model bridges from this frame.")
+            else:
+                st.caption("Disabled — check to enable visual continuity bridging.")
+        else:
+            use_transition = False
+            st.caption("No previous plan keyframe found.")
+
+    # ── Reference images (from Video settings checkboxes) ────────────────────
     ref_str = row.get("ref_urls", "").strip()
     ref_urls_all = [u.strip() for u in ref_str.split("|") if u.strip()] if ref_str else []
-    slots_used = (1 if keyframe_for_gen else 0) + len(extra_kf_paths)
+    slots_used = (1 if bg_kf else 0) + (1 if char_kf else 0) + (1 if use_transition else 0)
     max_refs = min(2, max(0, 9 - slots_used))
     selected_ref_urls = _ref_selection_state(sid, ref_urls_all, max_refs) if supports_refs else []
 
@@ -1273,39 +1593,55 @@ def _step_review_generate(sid: str, row: dict, plan, sequence: Sequence, main, l
             local = url_to_local(url, refs_idx)
             with grid_cols[i % n_cols]:
                 if local and local.exists():
-                    st.image(str(local), width="stretch", caption=local.parent.name)
+                    st.image(str(local), use_container_width=True, caption=local.parent.name)
                 else:
                     st.caption(f"Ref {i + 1} (CDN only)")
 
-    n_extra_kf = len(extra_kf_paths)
-    ref_style   = VIDEO_MODELS[model_key].get("ref_style")
-    kf_param    = VIDEO_MODELS[model_key].get("keyframe_param", "image_url")
+    ref_style = VIDEO_MODELS[model_key].get("ref_style")
+    kf_param  = VIDEO_MODELS[model_key].get("keyframe_param", "image_url")
     mode_preview = (
-        "ref" if (supports_refs and (selected_ref_urls or n_extra_kf > 0)) else
-        "i2v" if keyframe_for_gen else
+        "ref" if (supports_refs and (char_kf or use_transition or selected_ref_urls)) else
+        "i2v" if bg_kf else
         "t2v"
     )
     st.caption(
         f"Will call: **{mode_preview}**  |  "
-        f"keyframe: {'yes' if keyframe_for_gen else 'none'}  |  "
-        f"extra KFs as refs: {n_extra_kf}  |  "
+        f"bg frame: {'✓' if bg_kf else '—'}  |  "
+        f"char ref (@Elem1): {'✓' if char_kf else '—'}  |  "
+        f"transition (@Elem2): {'✓' if use_transition else '—'}  |  "
         f"CDN refs: {len(selected_ref_urls)}"
     )
 
     # ── Request overview ──────────────────────────────────────────────────
     with st.expander("🔍 API request preview", expanded=False):
-        effective_refs_preview = (
-            (["<extra_kf_1>"] * n_extra_kf + selected_ref_urls)
-            if supports_refs else []
+        # Mirrors generate_video() ref ordering: char first (@Elem1), transition second (@Elem2), CDN refs
+        CHAR_PLACEHOLDER  = "<char_kf_portrait>"
+        TRANS_PLACEHOLDER = "<transition_kf_prev_plan>"
+        effective_refs_preview: list[str] = []
+        if supports_refs:
+            if char_kf:
+                effective_refs_preview.append(CHAR_PLACEHOLDER)
+            if use_transition:
+                effective_refs_preview.append(TRANS_PLACEHOLDER)
+            effective_refs_preview.extend(selected_ref_urls)
+        kf_placeholder = "<bg_kf_url>" if bg_kf else None
+        char_ph = CHAR_PLACEHOLDER if char_kf else None
+        trans_ph = TRANS_PLACEHOLDER if use_transition else None
+        annotation_preview = _ref_annotation(
+            ref_style or "",
+            kf_placeholder,
+            effective_refs_preview,
+            char_ph,
+            trans_ph,
         )
         if ref_style == "image_urls" and effective_refs_preview:
             ep = VIDEO_MODELS[model_key]["endpoint_ref"]
             preview_args = {
-                "prompt": final_prompt + " @Image1 defines visual style and lighting.",
+                "prompt": final_prompt + annotation_preview,
                 "duration": VIDEO_MODELS[model_key]["duration_type"](duration),
                 "image_urls": (
-                    (["<keyframe_url>"] + effective_refs_preview)[:9]
-                    if keyframe_for_gen else effective_refs_preview[:9]
+                    ([kf_placeholder] + effective_refs_preview)[:9]
+                    if bg_kf else effective_refs_preview[:9]
                 ),
                 "resolution": "720p",
                 "aspect_ratio": "16:9",
@@ -1313,20 +1649,23 @@ def _step_review_generate(sid: str, row: dict, plan, sequence: Sequence, main, l
             }
         elif ref_style == "elements" and effective_refs_preview:
             ep = VIDEO_MODELS[model_key]["endpoint_ref"] or VIDEO_MODELS[model_key]["endpoint_i2v"]
+            clipped = effective_refs_preview[:VIDEO_MODELS[model_key]["max_refs"]]
+            annotation_preview = _ref_annotation(ref_style, kf_placeholder, clipped,
+                                                  char_ph, trans_ph)
             preview_args = {
-                "prompt": final_prompt + " @Element1 defines the visual style and character appearance.",
+                "prompt": final_prompt + annotation_preview,
                 "duration": VIDEO_MODELS[model_key]["duration_type"](duration),
                 "generate_audio": False,
-                "elements": [{"reference_image_urls": effective_refs_preview[:VIDEO_MODELS[model_key]["max_refs"]]}],
+                "elements": [{"reference_image_urls": clipped}],
             }
-            if keyframe_for_gen:
-                preview_args[kf_param] = "<keyframe_url>"
-        elif keyframe_for_gen:
+            if bg_kf:
+                preview_args[kf_param] = kf_placeholder
+        elif bg_kf:
             ep = VIDEO_MODELS[model_key]["endpoint_i2v"]
             preview_args = {
                 "prompt": final_prompt,
                 "duration": VIDEO_MODELS[model_key]["duration_type"](duration),
-                kf_param: "<keyframe_url>",
+                kf_param: kf_placeholder,
             }
         else:
             ep = VIDEO_MODELS[model_key]["endpoint_t2v"]
@@ -1353,9 +1692,9 @@ def _step_review_generate(sid: str, row: dict, plan, sequence: Sequence, main, l
         st.error("FAL_KEY not configured in .env")
         return
 
-    disable_gen = (locked and keyframe_for_gen is None) or not compliance.ok
-    if disable_gen and locked and keyframe_for_gen is None:
-        st.warning("🔒 Generate is disabled until a keyframe is selected for this respect_lock scene.")
+    disable_gen = (locked and bg_kf is None) or not compliance.ok
+    if disable_gen and locked and bg_kf is None:
+        st.warning("🔒 Generate is disabled until a BG keyframe is assigned for this respect_lock scene.")
     elif disable_gen:
         st.warning("⚠ Generate is disabled until the compliance issues above are resolved.")
 
@@ -1371,9 +1710,11 @@ def _step_review_generate(sid: str, row: dict, plan, sequence: Sequence, main, l
                     duration=duration,
                     prompt=final_prompt,
                     negative=negative,
-                    keyframe_path=keyframe_for_gen,
-                    extra_keyframe_paths=extra_kf_paths,
+                    keyframe_path=bg_kf,
+                    extra_keyframe_paths=[],
                     ref_urls=selected_ref_urls,
+                    char_kf_path=char_kf,
+                    transition_kf_path=prev_kf if use_transition else None,
                 )
                 st.toast(
                     f"✓ Generation done — {record['elapsed_s']}s  —  ${record['cost_usd']:.3f}  "
@@ -1469,7 +1810,7 @@ def tab_plan(row: dict, project: Project | None):
     if step == 1:
         _step_prompt(sid, row, project, sequence, plan, main)
     elif step == 2:
-        _step_keyframe(sid, row, plan)
+        _step_keyframe(sid, row, plan, sequence)
     elif step == 3:
         _step_video_settings(sid, row, plan, main, locked)
     else:
@@ -1479,14 +1820,18 @@ def tab_plan(row: dict, project: Project | None):
     back_col, _, next_col = st.columns([1, 2, 1])
     with back_col:
         if step > 1 and st.button("⬅ Back", key=f"wizback_{sid}", use_container_width=True):
-            _autosave_prompt_step(sid, project, main, sequence, plan)
-            st.session_state[step_key] = step - 1
+            st.session_state[step_key] = step - 1  # set BEFORE any side effects
+            # autosave only when returning to prompt step so edits aren't lost
+            if step == 2:
+                _autosave_prompt_step(sid, project, main, sequence, plan)
             st.rerun()
     with next_col:
         if step < len(WIZARD_STEPS) and st.button("Next ➡", key=f"wiznext_{sid}",
                                                      type="primary", use_container_width=True):
-            _autosave_prompt_step(sid, project, main, sequence, plan)
-            st.session_state[step_key] = step + 1
+            st.session_state[step_key] = step + 1  # set BEFORE any side effects
+            # autosave only when leaving the prompt step (step 1 is the only editable one)
+            if step == 1:
+                _autosave_prompt_step(sid, project, main, sequence, plan)
             st.rerun()
 
 
@@ -2086,7 +2431,7 @@ def tab_ai_draft(project: Project | None, all_rows: list[dict], refs_idx: dict):
                     st.selectbox("duration (s)", [6, 8, 10],
                                  index=[6, 8, 10].index(dur_def) if dur_def in [6, 8, 10] else 1,
                                  key=f"ad_p{i}_duration")
-                    m_def = p.get("model", "seedance-v1.5-fast")
+                    m_def = p.get("model", "kling-fast")
                     st.selectbox("model", model_keys,
                                  index=model_keys.index(m_def) if m_def in model_keys else 0,
                                  key=f"ad_p{i}_model")
@@ -2169,7 +2514,7 @@ def tab_ai_draft(project: Project | None, all_rows: list[dict], refs_idx: dict):
             draft["plans"].append({
                 "scene_ar": "", "plan_prompt": "", "tier": "A",
                 "priority": "normal", "duration": 8,
-                "model": "seedance-v1.5-fast", "respect_lock": False,
+                "model": "kling-fast", "respect_lock": False,
                 "asset_ids": [], "restricted_figures_present": [], "notes": "",
             })
             st.session_state["ai_draft"] = draft
@@ -2210,7 +2555,7 @@ def tab_ai_draft(project: Project | None, all_rows: list[dict], refs_idx: dict):
                     duration=int(st.session_state.get(f"ad_p{plan_num-1}_duration",
                                                        p.get("duration", 8))),
                     model=st.session_state.get(f"ad_p{plan_num-1}_model",
-                                                p.get("model", "seedance-v1.5-fast")),
+                                                p.get("model", "kling-fast")),
                     respect_lock=bool(st.session_state.get(f"ad_p{plan_num-1}_lock",
                                                             p.get("respect_lock", False))),
                     image_path=f"keyframes/{seq_id}/{plan_id}.png",
@@ -2284,46 +2629,54 @@ def main():
         if _recover_orphaned_plans(project, all_rows):
             st.rerun()
 
-    tabs = st.tabs([
-        "✨ AI Draft",
-        "📋 Plan",
-        "🖼 References",
-        "▶️ Results",
-        "🎬 Export",
-        "🗂 Manage",
-    ])
+    # ── Sidebar page navigation ───────────────────────────────────────────────
+    st.sidebar.title("🎬 Hijra Dashboard")
+    page = st.sidebar.radio(
+        "page_nav",
+        ["📋 Plan", "✨ AI Draft", "🎬 Export", "🛠 Manage"],
+        key="main_page",
+        label_visibility="collapsed",
+    )
+    st.sidebar.divider()
 
-    with tabs[0]:
+    # ── Non-plan pages (no scene selection needed) ────────────────────────────
+    if page == "✨ AI Draft":
         tab_ai_draft(project, all_rows, refs_idx)
+        return
 
-    with tabs[4]:
+    if page == "🎬 Export":
         tab_export(all_rows, project)
-    with tabs[5]:
-        tab_manage(project, all_rows)
+        return
 
+    if page == "🛠 Manage":
+        tab_manage(project, all_rows)
+        return
+
+    # ── Plan page ─────────────────────────────────────────────────────────────
     if not all_rows:
-        with tabs[1]:
-            st.info("No scenes yet. Use the **✨ AI Draft** tab to generate your first sequence.")
+        st.info("No scenes yet — go to **✨ AI Draft** to generate your first sequence.")
         return
 
     selected = render_sidebar(project, all_rows)
 
     if selected is None:
-        with tabs[1]:
-            st.info("Select a scene from the sidebar.")
+        st.info("Select a scene from the sidebar.")
         return
 
     sid = selected["id"]
     status = scene_status(selected)
-
     st.markdown(f"### Plan {sid} &nbsp; {status}")
 
-    with tabs[1]:
-        tab_plan(selected, project)
-    with tabs[2]:
-        tab_refs(selected, refs_idx)
-    with tabs[3]:
-        tab_results(selected)
+    # Refs overview (collapsible, non-blocking)
+    ref_str = selected.get("ref_urls", "").strip()
+    if ref_str:
+        with st.expander(f"🖼 References ({len([u for u in ref_str.split('|') if u.strip()])})"):
+            tab_refs(selected, refs_idx)
+
+    tab_plan(selected, project)
+
+    st.divider()
+    tab_results(selected)
 
 
 if __name__ == "__main__":

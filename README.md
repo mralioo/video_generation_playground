@@ -1,407 +1,358 @@
-# Hijra Video Project
+# Hijra Video Pipeline
 
 AI-generated cinematic video companion for a 30-minute Arabic audiobook reading of the Hijra (migration of Prophet Muhammad ﷺ from Mecca to Medina). Target platform: YouTube. Generation platform: **fal.ai exclusively**.
+
+---
+
+## Prerequisites
+
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Mac / Windows / Linux)
+- API keys: **fal.ai** (required) + **OpenAI** (optional — for AI prompt drafting)
 
 ---
 
 ## Quick start
 
 ```bash
-cd ~/Desktop/hijra_project
-source venv/bin/activate
+# 1. Clone the repo
+git clone <repo-url>
+cd video_generation_playground
 
-# Launch the dashboard
-streamlit run app.py
+# 2. Create .env with your keys
+cp .env.example .env     # then edit .env
 
-# Or generate keyframes from the CLI
-python generate_keyframes.py --scene S001P001 --dry-run
-python generate_keyframes.py --scene S001P001
+# 3. Start the stack
+./run.sh up
+# or: docker compose up -d
+
+# 4. Open the dashboard
+open http://localhost:3000
+```
+
+> Everything runs inside Docker — no Python venv or local installs required.
+
+---
+
+## Configuration
+
+Create `.env` in the project root:
+
+```env
+FAL_KEY=your_fal_api_key_here        # fal.ai → Settings → API Keys
+OPENAI_KEY=your_openai_key_here      # optional — enables AI Draft + AI project generation
+```
+
+> `.env` is gitignored. Never commit it.
+
+---
+
+## Docker stack
+
+| Container | Port | Role |
+|---|---|---|
+| `hijra-frontend` | 3000 | nginx serving React dashboard + proxying `/api/` and `/static/` |
+| `hijra-backend` | 8000 (internal) | FastAPI — data, job queue, fal.ai calls |
+
+```bash
+./run.sh up          # start
+./run.sh down        # stop
+./run.sh build       # rebuild after code changes
+./run.sh logs        # tail logs
+./run.sh shell       # bash in backend container
 ```
 
 ---
 
-## Setup
+## Dashboard tour
 
-**Prerequisites:** Python 3.10+, FFmpeg, venv already created at `./venv`
+Navigate with the sidebar (or keys **1–4**):
 
-```bash
-source venv/bin/activate
-pip install -r requirements.txt
-```
+### 1 — Plan
+Per-shot wizard for the selected plan. Five steps:
 
-**Environment — copy and fill `.env`:**
-```
-FAL_KEY=your_fal_api_key_here          # fal.ai → Settings → API Keys
-REPLICATE_API_TOKEN=unused_for_now
-GOOGLE_API_KEY=unused_for_now
-```
+| Step | What you do |
+|---|---|
+| **1 · AI Draft** | Paste a rough idea or leave blank → AI polishes the plan prompt |
+| **2 · Prompt** | Edit MAIN / Sequence / Plan prompts and preview the cascade |
+| **3 · Keyframe** | Generate still BG + CHAR candidates with any image model, drag into slots |
+| **4 · Settings** | Pick video model, duration, camera motion, reference images |
+| **5 · Generate** | Final check + submit to fal.ai, track job progress |
 
-> `.env` is gitignored and must never be committed.
+Pick a plan from the **sequence list in the sidebar**. Use **Back / Next** to move through steps; nothing is sent to fal.ai until you click **Generate** in step 5.
 
----
+### 2 — Assets
+Character and place asset library. For each asset you can:
+- Create an asset with name, description, type (character / place), tags
+- Generate a reference image via any image model (with optional reference upload)
+- Generated images appear automatically in the Keyframe image pool
 
-## Project structure
+### 3 — Export
+Download approved clips and generate a **DaVinci Resolve** timeline (EDL + FCPXML).
 
-```
-hijra_project/
-│
-├── pipeline/                 # Shared library — single source of truth
-│   ├── models.py             # VIDEO_MODELS, IMG_MODELS, MOTION_PRESETS
-│   ├── fal_utils.py          # Upload/download helpers
-│   ├── schema.py             # Pydantic Project/Sequence/PlanPrompt JSON schema
-│   ├── cascade.py            # resolve_cascade(): MAIN + sequence + plan prompt
-│   ├── compliance.py         # Deterministic respect-rule compliance gate
-│   └── prompt_ai.py           # OpenAI Structured-Outputs prompt layer (opt-in)
-│
-├── app.py                    # Streamlit dashboard (main UI)
-├── generate_keyframes.py     # CLI: generate FLUX still candidates per scene
-├── generate_hijra.py         # CLI: batch runner for all 70 scenes (I2V-only)
-├── model_test.py             # CLI: compare all video models on scene 008
-├── resolve_export.py         # EDL + FCPXML + JSON manifest for DaVinci Resolve
-├── assemble.py               # FFmpeg rough-cut + audio mix
-├── migrate_csv_to_json.py    # CSV ↔ hijra_project.json migration / export
-├── compliance_check.py       # CLI: scan a CSV for respect-rule violations
-├── hijra_project.json        # Generated — Sequence→Plan cascade project file
-├── run.sh                    # Quick launcher: ./run.sh app|keyframes|batch|test|migrate|…
-├── tests/                    # pytest — cascade + compliance + migration round-trip
-│
-├── prompts/
-│   └── hijra_prompts.csv     # Master shot list — 70 scenes
-│
-├── refs/                     # Reference image collections (curated manually)
-│   ├── kaaba_plaza/
-│   ├── mecca_streets/
-│   └── …
-├── refs_prepped/             # CDN-uploaded versions (auto-managed)
-├── refs_index.json           # CDN URL ↔ local path mapping
-│
-├── keyframes/                # Still image candidates, nested per sequence
-│   └── S001/
-│       ├── S001P001/         # 01.png … 04.png (FLUX candidates)
-│       └── S001P001.png       # Promoted keyframe → used for I2V
-│
-├── raw_clips/                # Generated videos, nested per sequence/plan
-│   └── S001/
-│       └── S001P001/
-│           ├── S001P001_seedance-v2-ref_20260613_120000.mp4
-│           └── S001P001_seedance-v2-ref_20260613_120000.json  # metadata sidecar
-│
-├── approved/                 # Keeper clips (moved here after review)
-│   └── S001/
-│       └── S001P001.mp4
-├── exports/resolve/          # EDL / FCPXML / manifest files
-├── audio/                    # Narration + background music
-├── logs/                     # JSONL generation logs
-│
-├── archive/                  # Superseded code (kept for reference)
-│   ├── clients/              # Multi-platform wrappers (not used — fal.ai only)
-│   ├── batch_pipeline.py     # Old multi-platform batch runner
-│   ├── generator.py          # Old multi-platform router
-│   ├── config.py             # Superseded by pipeline/models.py
-│   └── …
-│
-├── .env                      # API keys — NEVER COMMIT
-├── .gitignore
-├── requirements.txt
-└── venv/
-```
-
-### ID scheme
-
-Every sequence has an id `S{NNN}` (`S001`..`S018`, sequential per
-`NARRATIVE_SEQUENCES`), and every plan within a sequence has a composite id
-`{seq_id}P{NNN}` (e.g. `S001P001`, `S001P002`, ...). This composite plan id is
-the single canonical id used everywhere — the CSV `id` column, `image_path`,
-`hijra_project.json`, on-disk artifact paths, the dashboard sidebar, and every
-CLI `--scene`/`--scenes`/`--only`/`--review`/`--select` argument.
-`pipeline/paths.py` is the single source of truth for deriving on-disk paths
-from a plan id (`keyframe_path`, `keyframe_candidates_dir`, `approved_path`,
-`raw_clips_dir`, `seq_id_of`).
-
-> **Known caveat:** `refs/build_refs.py` (offline reference-curation tool, not
-> in the dashboard's live path) and `refs_map.csv`'s `scene_id` column still
-> use the old zero-padded `"001".."070"` ids and do **not** match the new
-> composite plan ids. Re-keying `refs_map.csv` to composite ids is a follow-up
-> task before `--inject` is run again.
-
-### To add a new model
-Edit **only** `pipeline/models.py` — add one entry to `VIDEO_MODELS`. All scripts (`app.py`, `generate_hijra.py`, `model_test.py`) pick it up automatically.
+### 4 — Manage
+- **Generate project from brief**: paste a treatment → OpenAI generates sequences + plans
+- **Archive & reset**: backs up current project to `.legacy.json` and clears plans
+- Edit metadata: sequence/plan titles, descriptions, locations
 
 ---
 
-## Workflow
+## 5-step wizard — detailed
 
-### 1 — Generate still keyframe candidates
-```bash
-python generate_keyframes.py --scene S001P001          # 4 FLUX Schnell candidates
-python generate_keyframes.py --review S001P001          # open in image viewer
-python generate_keyframes.py --select S001P001 2        # promote candidate 2
-```
+### Step 3 · Keyframe
 
-### 2 — Animate in the dashboard
-```bash
-streamlit run app.py
-```
-- **📋 Plan** tab: a 4-step wizard per plan — **Prompt** (edit MAIN/sequence/plan
-  cascade, view the resolved prompt) → **Keyframe** (generate/select a still) →
-  **Video settings** (model, duration, motion, keyframe(s) + refs) →
-  **Review & generate** (final read-only check, compliance gate, then submit).
-  Use **Next / Back** to move between steps; nothing is sent to fal.ai until
-  you click **Generate** on the Review step. A sequence header above the
-  wizard shows the plan count, main characters, location, and lets you jump
-  between sibling plans in the same sequence.
-- **🖼 References** tab: view reference images/videos assigned to this scene
-- **▶️ Results** tab: play generated clips, approve/reject
-- **🎬 Export** tab: generate EDL + FCPXML for DaVinci Resolve
-- **🗂 Manage** tab: create new sequences/plans and edit existing ones —
-  `title_ar`, `location`, `description`, `primary_prompt`,
-  `characters_present` per sequence; per-plan `scene_ar`, `tier`, `priority`,
-  `duration`, `model`, `respect_lock`, `notes`, reordering, moving between
-  sequences, and deleting. Edits write to `hijra_project.json` and sync to
-  `prompts/hijra_prompts.csv` so the rest of the dashboard sees them
-  immediately.
+Two generate panels (BG / CHAR) at the bottom of the page:
+- Pick an **image model** and set how many candidates to generate (1–4)
+- Edit the prompt (pre-filled from the plan prompt)
+- Click **Generate** — candidates appear in the image pool under `bg candidates` / `char candidates` folders
 
-### 3 — Model comparison test (run once)
-```bash
-python model_test.py --dry-run          # cost estimate (no API calls)
-python model_test.py                    # run all 7 models on scene 008
-python model_test.py --models wan-v2.2,ltx-video-13b   # budget-only
-```
+Image pool (top of page) shows:
+1. **Generated keyframe candidates** (current plan) — highlighted, auto-opens after generation
+2. **Asset images** (characters + places from Assets page)
+3. **Static refs/** folders (manually curated reference images)
 
-### 4 — Export to DaVinci Resolve
-```bash
-python resolve_export.py --approved approved/ --out exports/resolve/
-# DaVinci: File → Import → Timeline → .fcpxml or .edl
-```
+Drag or carry-click any image into one of three slots:
+- **BG / Place** (`start_image_url`) — scene background / establishing frame
+- **Character** (`@Element1`) — character portrait for identity reference
+- **Prev frame** (`@Element2`) — last frame of preceding shot for transition continuity (auto-filled or drag to override)
+
+### Step 4 · Settings
+
+- Select **video model** (model limits max refs automatically)
+- Set **duration** and **camera motion preset**
+- Pick **reference images**: choose from generated candidates + asset images
+  - Click **BG** / **CH** below any thumbnail to assign it as a keyframe slot
+  - Click the thumbnail itself to add it as an extra ref (up to model max)
+
+### Step 5 · Generate
+
+Preview the assembled API request, check compliance badge, click **Generate video**. A timer runs while the job is in progress. On completion the clip appears in the Results section at the bottom.
 
 ---
 
-## Video model registry
+## Project data — `hijra_project.json`
 
-Corrected June 2026 against fal.ai — see `pipeline/models.py` docstring and
-`IMPLEMENTATION_REPORT.md` for the before/after audit (two entries were
-materially wrong: a non-existent Seedance endpoint, and Veo 3.1 priced ~6.7x
-too cheap).
-
-| Key | Endpoint (I2V) | $/s | 8s cost | Use for |
-|---|---|---|---|---|
-| `seedance-v1.5-fast` | `fal-ai/bytedance/seedance/v1/pro/fast/image-to-video` | $0.0486 | $0.39 | Default — all Tier A & B-roll |
-| `seedance-v1.5-pro` | `fal-ai/bytedance/seedance/v1.5/pro/image-to-video` | $0.052 | $0.42 | Hero/normal — end-frame control + native audio |
-| `seedance-v2-ref` | `bytedance/seedance-2.0/fast/reference-to-video` | $0.2419 | $1.94 | Hero scenes + style refs (up to 9 imgs) |
-| `seedance-v2-norefs` | same model, ref mode off | $0.2419 | $1.94 | Quality baseline (ablation) |
-| `kling-fast` | `fal-ai/kling-video/v3/pro/image-to-video` | $0.112 | $0.90 | Scenes with human faces/crowds |
-| `veo-3.1` | `fal-ai/veo3.1/image-to-video` | $0.20 ($0.40 w/ audio) | $1.60 | Scenes needing ambient audio |
-| `wan-v2.2` | `fal-ai/wan/v2.2-a14b/image-to-video` | $0.060 | $0.48 | Budget bulk scenes (580p) |
-| `ltx-video-13b` | `fal-ai/ltx-video-13b-distilled` | $0.004 | ~$0.03 | Cheapest; environment/B-roll |
-
----
-
-## JSON cascade architecture (`hijra_project.json`)
-
-The CSV remains the canonical 70-scene data entry point, but every scene's
-final prompt can now also be expressed as a **Sequence → Plan cascade**:
+All sequences and plans are stored in `hijra_project.json` at the repo root. The structure:
 
 ```
-FINAL_PROMPT = MAIN (visual_style + color_palette + global_directives
-                      + respect_rules + negative_essentials)
-             + SEQUENCE.primary_prompt
-             + PLAN.plan_prompt
+Project
+└── MainPrompt          — visual style, colour palette, respect rules, global directives
+└── Sequence[]
+    ├── id, title_ar, description, location, primary_prompt
+    └── PlanPrompt[]
+        ├── id, scene_ar, tier, priority, duration, model
+        ├── plan_prompt
+        └── respect_lock (bool)
+```
+
+### Cascade architecture
+
+Every prompt sent to fal.ai is assembled at generation time:
+
+```
+FINAL_PROMPT = MAIN.visual_style + MAIN.color_palette + MAIN.global_directives
+             + MAIN.respect_rules + MAIN.negative_essentials
+             + Sequence.primary_prompt
+             + Plan.plan_prompt
              + transition cue (if any)
 ```
 
-- `pipeline/schema.py` — Pydantic models: `Project`, `MainPrompt`, `Character`,
-  `Sequence` (`id`, `title_ar`, `description`, `primary_prompt`, `location`,
-  `characters_present`, `plans`, `plan_count`), `PlanPrompt`, `Transition`.
-  `Sequence.description` is a display-only English narrative summary of the
-  beat (never part of `resolve_cascade()`); `Sequence.primary_prompt` is a
-  short shared scene-setting line that *is* part of the cascade.
-- `pipeline/cascade.py` — `resolve_cascade(plan, sequence, main)` resolves the
-  final prompt string at generation time (never stored flattened).
-  `cascade_breakdown(plan, sequence, main)` returns the same layers split out
-  and labeled for the dashboard's "How this prompt is built" view — it does
-  not change what's sent to the model.
-- `migrate_csv_to_json.py` — converts `prompts/hijra_prompts.csv` →
-  `hijra_project.json`. Rows are grouped into `Sequence`s using
-  `NARRATIVE_SEQUENCES`, a fixed list of narrative beats covering the 70-scene
-  Hijra storyline (each beat = one or more consecutive shots sharing a
-  location/story moment), each with a curated `description` and
-  `primary_prompt`. On the current CSV this produces **18 sequences
-  (17 multi-plan)**. Each `Sequence.location` is a short display-only
-  place/setting summary, and `Sequence.characters_present` is the union of
-  restricted figures (from `pipeline.compliance.RESTRICTED_FIGURES`) and a
-  small `EXTRA_CHARACTERS` map of named non-restricted characters pulled from
-  `notes` — neither affects `resolve_cascade()`.
+Edit any layer in **Step 2 · Prompt** — changes take effect immediately.
+
+---
+
+## Adding reference images
+
+Place images in `refs/<folder-name>/`. The backend scans `refs/` on startup and exposes all subdirectories as pools in the keyframe step.
+
+```
+refs/
+├── kaaba_plaza/          # environment refs
+│   ├── 01.jpg
+│   └── 02.jpg
+├── mecca_streets/
+└── costumes/             # character clothing refs
+```
+
+Sub-folders starting with `costume` are treated as character-tone images.
+
+---
+
+## Video models
+
+Configured in `pipeline/models.py`. Add a new entry there and it appears everywhere automatically.
+
+| Key | Use for | $/s | Max refs |
+|---|---|---|---|
+| `seedance-v1.5-fast` | Default — all Tier A + B-roll | $0.049 | — |
+| `seedance-v1.5-pro` | Hero shots (end-frame control, native audio) | $0.052 | — |
+| `seedance-v2-ref` | Hero + style refs (up to 9 images) | $0.242 | 9 |
+| `kling-fast` | Human figures / crowds (Kling v3 Pro) | $0.112 | 3 |
+| `veo-3.1` | Ambient audio scenes | $0.20 | — |
+| `wan-v2.2` | Budget bulk scenes (580p) | $0.060 | — |
+| `ltx-video-13b` | Cheapest; environment / B-roll | $0.004 | — |
+
+### Kling reference images (elements API)
+
+Kling uses `elements[0]` — requires **both** `frontal_image_url` (character identity) **and** `reference_image_urls` (style refs). Max 3 refs total. The pipeline assigns:
+- `frontal_image_url` = character keyframe (or first extra ref)
+- `reference_image_urls` = remaining refs
+
+---
+
+## Image models (for keyframe generation)
+
+Configured in `pipeline/models.py` under `IMG_MODELS`.
+
+| Key | Model | $/img |
+|---|---|---|
+| `nano-banana-pro` | Google Gemini 3 Pro Image | $0.03 |
+| `nano-banana-2` | Imagen 3 | $0.04 |
+| `flux-kontext` | FLUX Kontext Pro | $0.04 |
+| `flux-pro-ultra` | FLUX 1.1 Pro Ultra | $0.06 |
+| `flux-pro` | FLUX 1.1 Pro | $0.05 |
+| `recraft-v3` | Recraft v3 | $0.04 |
+| `flux-schnell` | FLUX Schnell (fastest/cheapest) | $0.003 |
+
+---
+
+## Compliance gate
+
+`pipeline/compliance.py` — deterministic, code-level check on every prompt **before** generation. Never delegated to the LLM.
+
+Flags:
+- Any of the 8 restricted figures (Prophet Muhammad ﷺ, Abu Bakr, Ali, Umar, Uthman, Bilal, Khadijah, Aisha) without a nearby symbolic qualifier (from behind / shadow / hands / clothing / silhouette / POV)
+- Face-violation language when `respect_lock=true`
+
+**Respect rules (non-negotiable):**
+1. The Prophet ﷺ is the camera — first-person POV, no visible face, ever
+2. No generated frame may show the face of any restricted figure
+3. `respect_lock=true` shots require a keyframe before animation — T2V blocked
+4. Persecution scenes: implied violence only (raised implement → cut; no impact shown)
+
+The compliance badge is visible in **Step 2 · Prompt** and **Step 5 · Generate**.
+
+---
+
+## File structure
+
+```
+.
+├── backend/
+│   ├── server.py             # FastAPI — all API endpoints, job queue
+│   ├── requirements.txt      # Python deps
+│   └── Dockerfile
+│
+├── react_frontend/
+│   ├── Hijra Dashboard.html  # Entry point — loads all JSX scripts
+│   ├── data.jsx              # Boot loader — fetches all HIJRA global data
+│   ├── ui.jsx                # Shared UI primitives + ErrorBoundary
+│   ├── shell.jsx             # Sidebar, topbar, nav
+│   ├── tweaks-panel.jsx      # Tweaks panel (accent, density, kfMode)
+│   ├── app.jsx               # Root app, PlanPage wizard state
+│   ├── wizard.jsx            # Steps 0–3 (AI Draft, Prompt, Settings)
+│   ├── keyframe.jsx          # Step 2 — keyframe slots + image pool + generate
+│   ├── results.jsx           # Step 4 (Generate) + clip results list
+│   ├── pages.jsx             # Assets, Export, Manage pages
+│   ├── nginx.conf
+│   └── Dockerfile
+│
+├── pipeline/
+│   ├── models.py             # VIDEO_MODELS, IMG_MODELS, MOTION_PRESETS
+│   ├── schema.py             # Pydantic: Project, Sequence, PlanPrompt, etc.
+│   ├── cascade.py            # resolve_cascade() — assemble final prompt
+│   ├── compliance.py         # check_compliance() — respect-rule gate
+│   ├── fal_utils.py          # upload_local_or_url(), download_to()
+│   ├── ai_draft.py           # AI sequence generation from brief (OpenAI)
+│   ├── prompt_ai.py          # OpenAI prompt-refinement layer (optional)
+│   ├── assets.py             # Asset catalog loader (for AI context)
+│   ├── assets.csv            # Static asset catalog
+│   └── paths.py              # Path helpers: seq_id_of(), keyframe_path(), …
+│
+├── tests/
+│   └── test_cascade_compliance.py
+│
+├── refs/                     # Reference images (curated manually)
+│   └── <folder>/             # Each subfolder = one pool in the keyframe picker
+│
+├── keyframes/                # Generated still candidates + selected frames
+│   └── <seq_id>/<plan_id>/
+│       ├── bg/               # BG slot candidates (01.png, 02.png, …)
+│       ├── char/             # CHAR slot candidates
+│       └── slots.json        # Saved slot assignments (bg, char, prevOverride)
+│
+├── raw_clips/                # Generated video clips + JSON sidecars
+├── approved/                 # Keeper clips
+├── exports/resolve/          # EDL / FCPXML / JSON manifest
+├── prompts/                  # Legacy CSV data (reference)
+├── archive/                  # Superseded scripts (Streamlit era)
+├── docs/                     # Design docs and playbooks
+│
+├── hijra_project.json        # Main project data (sequences + plans)
+├── assets.json               # Asset library (characters + places with images)
+├── docker-compose.yml
+├── Makefile
+├── run.sh
+└── .env                      # API keys — NEVER COMMIT
+```
+
+---
+
+## Development
+
+Edit frontend files → rebuild:
+```bash
+docker compose build frontend && docker compose up -d
+```
+
+Edit backend files → rebuild:
+```bash
+docker compose build backend && docker compose up -d
+```
+
+Or rebuild everything:
+```bash
+./run.sh build && ./run.sh up
+```
+
+Backend logs (includes fal.ai call details + errors):
+```bash
+./run.sh logs
+# or
+docker compose logs -f backend
+```
+
+Frontend errors are logged to `debug_frontend.log` in the repo root (captured from `window.onerror`).
+
+---
+
+## Post-production
+
+After generating and approving clips:
 
 ```bash
-./run.sh migrate                                  # CSV -> hijra_project.json
-./run.sh export-csv prompts/hijra_prompts_exported.csv   # JSON -> flat CSV (cascade-resolved)
-```
+# Generate DaVinci Resolve timeline
+python resolve_export.py --approved approved/ --out exports/resolve/
+# Import exports/resolve/hijra_timeline.fcpxml in DaVinci Resolve
 
-`resolve_cascade()` for every plan = `MAIN + SEQUENCE.primary_prompt +
-plan_prompt` — the existing CSV prompt plus the MAIN visual-style/respect-
-rules prefix and the sequence's shared scene-setting line.
-`check_compliance()` strips the MAIN prefix (`exclude_prefix=resolve_main(main)`)
-before scanning, so it only flags real issues in the sequence/plan content.
-`export_flat_csv()` writes the resolved prompt back into the legacy 12-column
-CSV format so `generate_keyframes.py` / `generate_hijra.py` /
-`resolve_export.py` keep working unchanged. The **🗂 Manage** tab in the
-dashboard is the easiest way to create/edit sequences and plans — it keeps
-`hijra_project.json` and the CSV in sync automatically.
+# FFmpeg rough assembly (no narration)
+python assemble.py
 
----
-
-## Compliance gate (`pipeline/compliance.py`)
-
-A **deterministic, code-level** gate — never the LLM — checks every prompt
-before generation:
-
-- `check_compliance(prompt, respect_lock)` — flags any of the 8 restricted
-  figures (Prophet Muhammad ﷺ + Abu Bakr, Ali, Umar, Uthman, Bilal, Khadijah,
-  Aisha) mentioned without a nearby symbolic qualifier (from behind / shadow /
-  hands / clothing / silhouette / POV), and flags face-violation language
-  ("face", "looks at camera", "portrait", …) when `respect_lock=true`.
-- `assert_keyframe_required(respect_lock, keyframe)` — raises
-  `ComplianceError` if a `respect_lock=yes` scene has no approved keyframe.
-
-```bash
-./run.sh compliance                       # scan prompts/hijra_prompts.csv
-./run.sh compliance prompts/other.csv     # scan a different CSV
-```
-
-This is wired into `generate_hijra.py` (every scene is checked before
-submission — violations are skipped and logged, batch continues) and shown as
-an informational badge in the dashboard's "Preview final prompt" expander.
-
-> Running `./run.sh compliance` against the current `prompts/hijra_prompts.csv`
-> flags 27/70 scenes (mostly "Ali"/"face" mentioned without a symbolic
-> qualifier in `respect_lock=yes` prompts). These are **pre-existing prompt
-> wording issues surfaced by the new gate**, not regressions — see
-> `IMPLEMENTATION_REPORT.md` for the full list. Recommended fix: add
-> "from behind" / "hands only" / "POV" language to those prompts before
-> generating those scenes.
-
----
-
-## I2V-only canonical pipeline
-
-`generate_hijra.py` now **requires an approved keyframe for every scene by
-default**. A scene with no `image_path` is skipped with an `I2V_ONLY` error
-unless `--allow-t2v` is passed — and `respect_lock=yes` scenes are **never**
-allowed text-to-video, even with that flag (enforced by
-`assert_keyframe_required`).
-
-```bash
-python generate_hijra.py --csv prompts/hijra_prompts.csv --dry-run   # cost + skip preview
-python generate_hijra.py --csv prompts/hijra_prompts.csv --allow-t2v # non-canonical testing only
+# With narration + music
+python assemble.py --narration audio/narration.wav --music audio/bg_music.mp3 --output exports/final.mp4
 ```
 
 ---
 
-## OpenAI prompt-refinement layer (optional, off by default)
-
-`pipeline/prompt_ai.py` adds an OpenAI Structured-Outputs layer that expands a
-`Sequence`'s plans into refined, cascade-ready prompts (`expand_sequence()`)
-and polishes/translates single prompts (`polish_prompt()`). It is **disabled
-by default**:
-
-```python
-OPENAI_AVAILABLE = bool(os.getenv("OPENAI_KEY"))  # False unless set
-```
-
-To enable: set `OPENAI_KEY=...` in `.env` (and optionally `OPENAI_MODEL`,
-default `gpt-5.4-mini`, and `OPENAI_POLISH_MODEL`, default `gpt-4.1-mini`).
-The LLM is never the compliance authority — every `final_prompt` it returns is
-re-checked with `pipeline.compliance.check_compliance()`; violations trigger a
-self-healing re-ask (up to 2 retries), and persistent violations are tagged
-`MANUAL_REVIEW_REQUIRED` rather than shipped silently. Not yet wired into the
-Streamlit UI (importable module only — see `IMPLEMENTATION_REPORT.md` for
-deferred work).
-
----
-
-## The CSV schema (`prompts/hijra_prompts.csv`)
-
-| Column | Description |
-|---|---|
-| `id` | Composite plan id, e.g. `S001P001` (see "ID scheme" above) |
-| `scene_ar` | Arabic scene title |
-| `image_path` | Path to approved keyframe (set by `--select`) |
-| `ref_urls` | Pipe-separated CDN URLs for style reference images |
-| `prompt` | English video generation prompt |
-| `negative_prompt` | Exclusion list (used by Kling, Veo only) |
-| `model` | Default model key for this scene |
-| `duration` | Clip duration in seconds (8 or 10) |
-| `priority` | `hero` / `normal` / `atmosphere` |
-| `respect_lock` | `yes` = keyframe mandatory, T2V blocked |
-| `tier` | `A` (primary) / `B` (extension) / `C` (atmosphere) |
-| `notes` | Director notes |
-
----
-
-## Respect & sensitivity constraints
-
-These rules are **non-negotiable** and enforced in code (`respect_lock` column):
-
-1. **The Prophet ﷺ is the camera** — first-person POV, no visible face, ever.
-2. No reference image or generated frame may show the face of النبي ﷺ or the main companions (Abu Bakr, Ali, Umar, Uthman, Bilal, Khadijah, Aisha).
-3. `respect_lock=yes` scenes block T2V in the dashboard; a human-approved keyframe is required before any animation.
-4. Never animate a non-compliant keyframe "hoping the video fixes it."
-5. Persecution scenes (27–29, 31, 39): implied violence only — raised implement, cut to reaction, no impact shown.
-6. Scene 28 (استشهاد سمية): show raised spear → cut to sky/fade. Never the impact.
-
----
-
-## Budget projection
+## Budget estimate
 
 | Item | Count | Model | Est. cost |
 |---|---|---|---|
-| FLUX keyframe candidates (4/scene) | 280 imgs | FLUX Schnell | ~$0.84 |
-| Tier A primary clips | 70 × 8s | Seedance 1.5 | ~$12 |
-| Iteration tax (~40% reruns) | 28 × 8s | Seedance 1.5 | ~$5 |
-| Hero scenes (upgraded) | 10 × 8s | Seedance 2.0 ref | ~$19 |
-| Tier B extensions | 15 × 8s | Seedance 1.5 | ~$3 |
-| Tier C atmosphere pool | 15 × 10s | Seedance 1.5 | ~$3.50 |
-| Model tests | 7 clips | mixed | ~$5.36 |
-| **Total** | ~145 clips | | **~$49** |
-
----
-
-## Metadata sidecar format
-
-Every generated `.mp4` gets a `.json` sidecar in the same folder:
-
-```json
-{
-  "version": 1,
-  "scene_id": "S001P001",
-  "scene_ar": "الكعبة ليلاً",
-  "generated_at": "2026-06-13T12:00:00",
-  "model_key": "seedance-v2-ref",
-  "endpoint": "bytedance/seedance-2.0/fast/reference-to-video",
-  "mode": "ref",
-  "duration_s": 8,
-  "prompt": "…",
-  "negative_prompt": "",
-  "keyframe_path": "keyframes/S001/S001P001.png",
-  "ref_urls": ["https://…"],
-  "cost_usd": 1.936,
-  "elapsed_s": 42.3,
-  "video_url": "https://…",
-  "approved": false
-}
-```
-
----
-
-## Key decisions & rationale
-
-- **I2V as default** (not T2V): cheaper to reject a still than a video; enforces respect compliance deterministically. Now hard-enforced in `generate_hijra.py` — see "I2V-only canonical pipeline" above.
-- **fal.ai only**: simplest billing, best Seedance 2.0 reference-to-video support.
-- **English prompts**: all 70 prompts are in English — measurably better model adherence than Arabic prompts.
-- **Slow motion only**: every prompt uses slow camera/subject movement so clips can be retimed ±25% in the edit without artifacts.
-- **DaVinci Resolve for edit**: EDL + FCPXML export built-in; final audio mix done there.
-- **JSON cascade over flat CSV**: `hijra_project.json` lets respect-rules/style live in one `MainPrompt` instead of being copy-pasted into all 70 rows, while `export_flat_csv()` keeps the CSV-based scripts working unchanged.
-- **Compliance gate is deterministic code, not the LLM**: `pipeline/compliance.py` is the single source of truth for respect-rule enforcement; the optional OpenAI layer is re-checked against it, never trusted on its own.
+| Keyframe candidates (3/plan) | ~210 | FLUX Schnell | ~$0.63 |
+| Tier A clips | 70 × 8s | Seedance 1.5 | ~$27 |
+| Hero scenes | 10 × 8s | Seedance 2.0 ref | ~$19 |
+| Tier B/C | 30 × 8s | Seedance 1.5 | ~$12 |
+| Reruns (~30%) | ~30 clips | mixed | ~$7 |
+| **Total** | ~140 clips | | **~$66** |
 
 ---
 
