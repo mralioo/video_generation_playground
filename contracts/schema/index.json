@@ -1,0 +1,31 @@
+{
+  "version": "1.0",
+  "schemas": [
+    "Project",
+    "Asset",
+    "AssetAnalysis",
+    "ProjectContext",
+    "Brief",
+    "Script",
+    "StyleKit",
+    "Timeline",
+    "Progress",
+    "WorkerFailure",
+    "MediaResult",
+    "MotionSpec",
+    "MotionRenderRequest",
+    "MotionRenderResult",
+    "MotionPreviewRequest",
+    "MotionPreviewResult",
+    "WorkflowRunRequest",
+    "WorkflowRunResult",
+    "AgentEvent",
+    "Critique",
+    "ContextUpdate",
+    "AssetAnalysisUpdate",
+    "ScriptUpdate",
+    "TimelineUpdate",
+    "MotionCreate",
+    "StepResult"
+  ]
+}

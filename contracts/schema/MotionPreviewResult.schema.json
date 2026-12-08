@@ -1,0 +1,21 @@
+{
+  "properties": {
+    "sheet": {
+      "title": "Sheet",
+      "type": "string"
+    },
+    "console_errors": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Console Errors",
+      "type": "array"
+    }
+  },
+  "required": [
+    "sheet"
+  ],
+  "title": "MotionPreviewResult",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/MotionPreviewResult.schema.json"
+}

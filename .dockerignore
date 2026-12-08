@@ -1,4 +1,5 @@
 venv/
+.venv/
 __pycache__/
 **/__pycache__/
 *.pyc
@@ -7,14 +8,12 @@ __pycache__/
 .git/
 .gitignore
 .env
+studio_data/
 raw_clips/
 approved/
 exports/
 keyframes/
-logs/
-text_cards/
-audio/
-prompts_arabic/
+hijra_project.legacy.json/
 .claude/
 .vscode/
 .idea/
@@ -23,3 +22,8 @@ prompts_arabic/
 .DS_Store
 docker-compose.yml
 Makefile
+**/node_modules/
+.openworker/
+context/
+intake/
+backup/

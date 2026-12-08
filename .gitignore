@@ -3,24 +3,36 @@
 
 # python
 venv/
+.venv/
 __pycache__/
 **/__pycache__/
 *.pyc
 *.pyo
 *.pyd
 *.egg-info/
+.pytest_cache/
 dist/
 build/
 
-# generated outputs
+# Montage Studio projects, media and API keys
+studio_data/
+
+# your material: linked project folder + source media to import (keep the READMEs)
+context/*
+!context/README.md
+intake/*
+!intake/README.md
+
+# node
+node_modules/
+.openworker/
+
+# leftovers from the previous pipeline (kept out of git)
 raw_clips/
 approved/
 exports/
-logs/
 keyframes/
-text_cards/
-audio/
-prompts_arabic/
+hijra_project.legacy.json/
 
 # editor / OS
 .DS_Store
@@ -31,8 +43,3 @@ prompts_arabic/
 
 # claude internals
 .claude/
-
-.venv
-exports/
-keyframes/
-logs/

@@ -1,0 +1,31 @@
+{
+  "properties": {
+    "path": {
+      "title": "Path",
+      "type": "string"
+    },
+    "duration": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Duration"
+    },
+    "meta": {
+      "additionalProperties": true,
+      "title": "Meta",
+      "type": "object"
+    }
+  },
+  "required": [
+    "path"
+  ],
+  "title": "MediaResult",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/MediaResult.schema.json"
+}

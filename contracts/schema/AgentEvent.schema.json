@@ -1,0 +1,61 @@
+{
+  "properties": {
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "project_id": {
+      "title": "Project Id",
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "run_started",
+        "step_started",
+        "step_finished",
+        "tool",
+        "message",
+        "critique",
+        "checkpoint",
+        "usage",
+        "warning",
+        "error",
+        "run_finished"
+      ],
+      "title": "Type",
+      "type": "string"
+    },
+    "agent": {
+      "default": "",
+      "title": "Agent",
+      "type": "string"
+    },
+    "step": {
+      "default": "",
+      "title": "Step",
+      "type": "string"
+    },
+    "message": {
+      "default": "",
+      "title": "Message",
+      "type": "string"
+    },
+    "data": {
+      "additionalProperties": true,
+      "title": "Data",
+      "type": "object"
+    },
+    "ts": {
+      "title": "Ts",
+      "type": "string"
+    }
+  },
+  "required": [
+    "run_id",
+    "project_id",
+    "type"
+  ],
+  "title": "AgentEvent",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/AgentEvent.schema.json"
+}

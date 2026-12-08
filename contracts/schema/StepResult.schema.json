@@ -1,0 +1,51 @@
+{
+  "properties": {
+    "step": {
+      "title": "Step",
+      "type": "string"
+    },
+    "agent": {
+      "title": "Agent",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "completed",
+        "failed",
+        "skipped"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "rounds": {
+      "default": 1,
+      "title": "Rounds",
+      "type": "integer"
+    },
+    "score": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Score"
+    },
+    "summary": {
+      "default": "",
+      "title": "Summary",
+      "type": "string"
+    }
+  },
+  "required": [
+    "step",
+    "agent",
+    "status"
+  ],
+  "title": "StepResult",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/StepResult.schema.json"
+}

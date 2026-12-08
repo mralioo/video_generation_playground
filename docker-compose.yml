@@ -1,40 +1,104 @@
+# Montage Studio — one container per bounded context, talking JSON over HTTP (contracts/schema).
+#
+#   frontend (nginx) ──/api,/static──▶ studio-api ──▶ media · generation · voice · motion · agents
+#                                          │  ▲                                          │
+#                                          ▼  └───────── /internal (progress, agent tools)┘
+#                                       postgres
+#
+# Media lives on one shared volume (./studio_data → /data); contracts carry project-relative paths.
+
+x-worker: &worker
+  restart: unless-stopped
+  env_file: [{ path: .env, required: false }]
+  environment:
+    STUDIO_DATA_DIR: /data
+  volumes:
+    - ${STUDIO_DATA:-./studio_data}:/data
+  expose: ["8000"]
+
 services:
-  backend:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
-    image: hijra-backend:latest
-    container_name: hijra-backend
-    expose:
-      - "8000"
-    env_file:
-      - .env
-    volumes:
-      - ./keyframes:/app/keyframes
-      - ./raw_clips:/app/raw_clips
-      - ./approved:/app/approved
-      - ./exports:/app/exports
-      - ./refs:/app/refs
-      - ./refs_prepped:/app/refs_prepped
-      - ./hijra_project.json:/app/hijra_project.json
-      - ./hijra_project.legacy.json:/app/hijra_project.legacy.json
+  postgres:
+    image: postgres:16-alpine
     restart: unless-stopped
+    environment:
+      POSTGRES_USER: studio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-studio}
+      POSTGRES_DB: studio
+    volumes:
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/api/health')"]
-      interval: 30s
-      timeout: 10s
-      start_period: 20s
-      retries: 3
+      test: ["CMD-SHELL", "pg_isready -U studio -d studio"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  studio-api:
+    build: { context: ., dockerfile: services/studio-api/Dockerfile }
+    image: montage-studio/studio-api:latest
+    restart: unless-stopped
+    env_file: [{ path: .env, required: false }]
+    environment:
+      DATABASE_URL: postgresql://studio:${POSTGRES_PASSWORD:-studio}@postgres:5432/studio
+      MEDIA_URL: http://media:8000
+      GENERATION_URL: http://generation:8000
+      VOICE_URL: http://voice:8000
+      MOTION_URL: http://motion:8000
+      AGENTS_URL: http://agents:8000
+      STUDIO_INTERNAL_URL: http://studio-api:8000
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-change-me}
+      # in-container paths (CONTEXT_DIR / INTAKE_DIR in .env are host paths for the mounts below)
+      STUDIO_DATA_DIR: /data
+      CONTEXT_DIR: /context
+      INTAKE_DIR: /intake
+    volumes:
+      - ${STUDIO_DATA:-./studio_data}:/data
+      - ${CONTEXT_DIR:-./context}:/context:ro
+      - ${INTAKE_DIR:-./intake}:/intake:ro
+    ports:
+      - "${STUDIO_API_PORT:-8010}:8000"     # optional direct access (Swagger at /docs)
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  media:
+    <<: *worker
+    build: { context: ., dockerfile: services/media/Dockerfile }
+    image: montage-studio/media:latest
+
+  generation:
+    <<: *worker
+    build: { context: ., dockerfile: services/generation/Dockerfile }
+    image: montage-studio/generation:latest
+
+  voice:
+    <<: *worker
+    build: { context: ., dockerfile: services/voice/Dockerfile }
+    image: montage-studio/voice:latest
+
+  motion:
+    <<: *worker
+    build: { context: ., dockerfile: services/motion/Dockerfile }
+    image: montage-studio/motion:latest
+    shm_size: "1gb"                        # headless Chromium
+
+  agents:
+    build: { context: ., dockerfile: services/agents/Dockerfile }
+    image: montage-studio/agents:latest
+    restart: unless-stopped
+    env_file: [{ path: .env, required: false }]
+    environment:
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-change-me}
+    volumes:
+      - agents-state:/state
+    expose: ["8000"]
 
   frontend:
-    build:
-      context: ./react_frontend
-      dockerfile: Dockerfile
-    image: hijra-frontend:latest
-    container_name: hijra-frontend
-    ports:
-      - "3000:80"
-    depends_on:
-      backend:
-        condition: service_healthy
+    build: { context: services/frontend }
+    image: montage-studio/frontend:latest
     restart: unless-stopped
+    ports:
+      - "${STUDIO_PORT:-3000}:80"
+    depends_on: [studio-api]
+
+volumes:
+  pgdata:
+  agents-state:

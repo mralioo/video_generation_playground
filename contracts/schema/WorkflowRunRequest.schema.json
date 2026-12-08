@@ -1,0 +1,148 @@
+{
+  "$defs": {
+    "MotionRequestItem": {
+      "properties": {
+        "kind": {
+          "default": "title_card",
+          "enum": [
+            "title_card",
+            "lower_third",
+            "kinetic_text",
+            "end_card",
+            "logo_reveal",
+            "stat",
+            "transition",
+            "map",
+            "custom"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "brief": {
+          "title": "Brief",
+          "type": "string"
+        },
+        "duration": {
+          "default": 4.0,
+          "title": "Duration",
+          "type": "number"
+        },
+        "add_to_timeline": {
+          "default": true,
+          "title": "Add To Timeline",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "brief"
+      ],
+      "title": "MotionRequestItem",
+      "type": "object"
+    },
+    "WorkflowOptions": {
+      "properties": {
+        "rounds": {
+          "default": 2,
+          "title": "Rounds",
+          "type": "integer"
+        },
+        "threshold": {
+          "default": 8,
+          "title": "Threshold",
+          "type": "integer"
+        },
+        "models": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Models",
+          "type": "object"
+        },
+        "asset_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asset Ids"
+        },
+        "motion": {
+          "items": {
+            "$ref": "#/$defs/MotionRequestItem"
+          },
+          "title": "Motion",
+          "type": "array"
+        },
+        "voice": {
+          "default": true,
+          "title": "Voice",
+          "type": "boolean"
+        },
+        "render": {
+          "default": true,
+          "title": "Render",
+          "type": "boolean"
+        }
+      },
+      "title": "WorkflowOptions",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "project_id": {
+      "title": "Project Id",
+      "type": "string"
+    },
+    "workflow": {
+      "enum": [
+        "understand_context",
+        "analyze_assets",
+        "write_script",
+        "direct_cut",
+        "motion_graphics",
+        "full_pipeline"
+      ],
+      "title": "Workflow",
+      "type": "string"
+    },
+    "instruction": {
+      "default": "",
+      "title": "Instruction",
+      "type": "string"
+    },
+    "options": {
+      "$ref": "#/$defs/WorkflowOptions"
+    },
+    "studio_url": {
+      "title": "Studio Url",
+      "type": "string"
+    },
+    "credentials": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Credentials",
+      "type": "object"
+    }
+  },
+  "required": [
+    "run_id",
+    "project_id",
+    "workflow",
+    "studio_url"
+  ],
+  "title": "WorkflowRunRequest",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/WorkflowRunRequest.schema.json"
+}

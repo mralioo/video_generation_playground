@@ -1,0 +1,14 @@
+{
+  "name": "@montage/motion",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Montage Studio motion service — renders HTML/CSS motion graphics to video, frame by frame",
+  "type": "module",
+  "main": "src/server.mjs",
+  "scripts": { "start": "node src/server.mjs" },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@montage/studio-js": "file:../../packages/studio_js",
+    "playwright": "1.65.2"
+  }
+}

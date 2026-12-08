@@ -1,0 +1,44 @@
+{
+  "properties": {
+    "score": {
+      "maximum": 10,
+      "minimum": 1,
+      "title": "Score",
+      "type": "integer"
+    },
+    "verdict": {
+      "enum": [
+        "approve",
+        "revise"
+      ],
+      "title": "Verdict",
+      "type": "string"
+    },
+    "strengths": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Strengths",
+      "type": "array"
+    },
+    "issues": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Issues",
+      "type": "array"
+    },
+    "directions": {
+      "default": "",
+      "title": "Directions",
+      "type": "string"
+    }
+  },
+  "required": [
+    "score",
+    "verdict"
+  ],
+  "title": "Critique",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/Critique.schema.json"
+}

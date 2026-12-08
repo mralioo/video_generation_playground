@@ -1,0 +1,92 @@
+{
+  "$defs": {
+    "MotionSpec": {
+      "description": "A motion graphic is a self-contained HTML document animated with CSS / Web Animations.\n\nThe renderer pauses every animation and seeks it frame by frame (document.getAnimations()),\nand also calls window.__seek(t) if the page defines it (for canvas / JS-driven motion).",
+      "properties": {
+        "kind": {
+          "default": "custom",
+          "enum": [
+            "title_card",
+            "lower_third",
+            "kinetic_text",
+            "end_card",
+            "logo_reveal",
+            "stat",
+            "transition",
+            "map",
+            "custom"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "html": {
+          "title": "Html",
+          "type": "string"
+        },
+        "duration": {
+          "default": 5.0,
+          "title": "Duration",
+          "type": "number"
+        },
+        "width": {
+          "default": 1920,
+          "title": "Width",
+          "type": "integer"
+        },
+        "height": {
+          "default": 1080,
+          "title": "Height",
+          "type": "integer"
+        },
+        "fps": {
+          "default": 30,
+          "title": "Fps",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "html"
+      ],
+      "title": "MotionSpec",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "spec": {
+      "$ref": "#/$defs/MotionSpec"
+    },
+    "name": {
+      "default": "",
+      "title": "Name",
+      "type": "string"
+    },
+    "add_to_timeline": {
+      "default": false,
+      "title": "Add To Timeline",
+      "type": "boolean"
+    },
+    "at": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "At"
+    }
+  },
+  "required": [
+    "spec"
+  ],
+  "title": "MotionCreate",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/MotionCreate.schema.json"
+}

@@ -1,39 +1,55 @@
 COMPOSE := docker compose
+SERVICES := studio-api media generation voice motion agents frontend postgres
 
-.PHONY: build up down restart logs shell clean
+.PHONY: help build up down restart ps logs $(addprefix logs-,$(SERVICES)) contracts db dev install clean
+
+help:
+	@echo "make up            build + start the whole stack → http://localhost:3000"
+	@echo "make logs[-svc]    follow logs (svc: $(SERVICES))"
+	@echo "make contracts     re-export JSON Schemas from packages/studio_core"
+	@echo "make install       local dev deps (.venv + node_modules)"
+	@echo "make db / make dev run locally without Docker (Postgres in a container)"
 
 build:
 	$(COMPOSE) build
 
 up:
-	$(COMPOSE) up -d
-	@echo "Dashboard → http://localhost:3000"
+	$(COMPOSE) up -d --build
+	@echo "Montage Studio → http://localhost:$${STUDIO_PORT:-3000}"
 
 down:
 	$(COMPOSE) down
 
 restart:
 	$(COMPOSE) restart
-	@echo "Restarted → http://localhost:3000"
+
+ps:
+	$(COMPOSE) ps
 
 logs:
 	$(COMPOSE) logs -f
 
-logs-backend:
-	$(COMPOSE) logs -f backend
+$(addprefix logs-,$(SERVICES)):
+	$(COMPOSE) logs -f $(@:logs-%=%)
 
-shell-backend:
-	docker exec -it hijra-backend bash
+# The published language: Pydantic models → contracts/schema/*.schema.json (used by the Node services)
+contracts:
+	.venv/bin/python -m studio_core.export_schemas contracts/schema
+
+install:
+	python3 -m venv .venv
+	.venv/bin/pip install -e packages/studio_core
+	.venv/bin/pip install -r services/studio-api/requirements.txt -r services/media/requirements.txt \
+		-r services/generation/requirements.txt -r services/voice/requirements.txt
+	cd services/motion && npm install --install-links && npx playwright install chromium-headless-shell
+	cd services/agents && npm install --install-links
+
+db:
+	docker run -d --name montage-pg -e POSTGRES_USER=studio -e POSTGRES_PASSWORD=studio -e POSTGRES_DB=studio \
+		-p 55432:5432 -v montage-pgdata:/var/lib/postgresql/data postgres:16-alpine
+
+dev:
+	./scripts/dev.sh
 
 clean:
 	$(COMPOSE) down --rmi local --volumes --remove-orphans
-
-# Utilities (run outside Docker, needs .venv)
-export-edl:
-	python resolve_export.py --approved approved/ --out exports/resolve/
-
-assemble:
-	python assemble.py
-
-test:
-	python -m pytest tests/ -v

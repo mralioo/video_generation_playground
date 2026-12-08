@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Montage Studio · AI video assembly</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div id="root"></div>
+<div id="crash-log" style="display:none;position:fixed;bottom:0;left:0;right:0;max-height:40vh;overflow:auto;background:#1a0000;color:#f87171;font-family:monospace;font-size:11px;padding:10px 14px;z-index:9999;border-top:2px solid #f87171;white-space:pre-wrap;"></div>
+<script>
+// Dev without nginx: open http://localhost:8000-backed page by setting ?api=http://localhost:8000
+(function () {
+  var q = new URLSearchParams(location.search).get("api");
+  if (q) localStorage.setItem("studio:api", q);
+  window.STUDIO_API_BASE = localStorage.getItem("studio:api") || (location.port === "8000" || location.port === "8010" ? "" : (location.protocol === "file:" ? "http://localhost:8000" : ""));
+  var log = document.getElementById("crash-log");
+  function show(m) { log.style.display = "block"; log.textContent += m + "\n---\n"; }
+  window.onerror = function (msg, src, line, col, err) { show("[JS ERROR] " + msg + " @" + (src || "").split("/").pop() + ":" + line + (err && err.stack ? "\n" + err.stack.slice(0, 500) : "")); };
+  window.addEventListener("unhandledrejection", function (e) { show("[PROMISE] " + (e.reason && e.reason.message ? e.reason.message : String(e.reason))); });
+})();
+</script>
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+<!-- shared primitives from the original dashboard (Icon, Toast, ErrorBoundary, Collapse) -->
+<script type="text/babel" src="ui.jsx"></script>
+<script type="text/babel" src="api.jsx"></script>
+<script type="text/babel" src="home.jsx"></script>
+<script type="text/babel" src="story.jsx"></script>
+<script type="text/babel" src="bin.jsx"></script>
+<script type="text/babel" src="create.jsx"></script>
+<script type="text/babel" src="lab.jsx"></script>
+<script type="text/babel" src="player.jsx"></script>
+<script type="text/babel" src="timeline.jsx"></script>
+<script type="text/babel" src="edit.jsx"></script>
+<script type="text/babel" src="export.jsx"></script>
+<script type="text/babel" src="crew.jsx"></script>
+<script type="text/babel" src="history.jsx"></script>
+<script type="text/babel" src="app.jsx"></script>
+</body>
+</html>

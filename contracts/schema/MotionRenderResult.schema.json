@@ -1,0 +1,29 @@
+{
+  "properties": {
+    "path": {
+      "title": "Path",
+      "type": "string"
+    },
+    "poster": {
+      "title": "Poster",
+      "type": "string"
+    },
+    "duration": {
+      "title": "Duration",
+      "type": "number"
+    },
+    "frames": {
+      "title": "Frames",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "path",
+    "poster",
+    "duration",
+    "frames"
+  ],
+  "title": "MotionRenderResult",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/MotionRenderResult.schema.json"
+}

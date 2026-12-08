@@ -1,0 +1,59 @@
+{
+  "description": "What the project is about \u2014 filled by the context-analyst agent from the linked folder.",
+  "properties": {
+    "folder": {
+      "default": "",
+      "title": "Folder",
+      "type": "string"
+    },
+    "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+    },
+    "done_so_far": {
+      "default": "",
+      "title": "Done So Far",
+      "type": "string"
+    },
+    "key_facts": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Key Facts",
+      "type": "array"
+    },
+    "audience": {
+      "default": "",
+      "title": "Audience",
+      "type": "string"
+    },
+    "tone": {
+      "default": "",
+      "title": "Tone",
+      "type": "string"
+    },
+    "open_questions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Open Questions",
+      "type": "array"
+    },
+    "sources": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Sources",
+      "type": "array"
+    },
+    "updated_at": {
+      "default": "",
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "title": "ProjectContext",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/ProjectContext.schema.json"
+}

@@ -1,0 +1,52 @@
+{
+  "properties": {
+    "template": {
+      "default": "trailer",
+      "title": "Template",
+      "type": "string"
+    },
+    "product": {
+      "default": "",
+      "title": "Product",
+      "type": "string"
+    },
+    "problem": {
+      "default": "",
+      "title": "Problem",
+      "type": "string"
+    },
+    "solution": {
+      "default": "",
+      "title": "Solution",
+      "type": "string"
+    },
+    "audience": {
+      "default": "",
+      "title": "Audience",
+      "type": "string"
+    },
+    "key_points": {
+      "default": "",
+      "title": "Key Points",
+      "type": "string"
+    },
+    "call_to_action": {
+      "default": "",
+      "title": "Call To Action",
+      "type": "string"
+    },
+    "target_duration": {
+      "default": 90.0,
+      "title": "Target Duration",
+      "type": "number"
+    },
+    "extra": {
+      "default": "",
+      "title": "Extra",
+      "type": "string"
+    }
+  },
+  "title": "Brief",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/Brief.schema.json"
+}

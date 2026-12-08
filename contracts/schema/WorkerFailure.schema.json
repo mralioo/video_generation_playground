@@ -1,0 +1,19 @@
+{
+  "properties": {
+    "error": {
+      "title": "Error",
+      "type": "string"
+    },
+    "kind": {
+      "default": "worker_error",
+      "title": "Kind",
+      "type": "string"
+    }
+  },
+  "required": [
+    "error"
+  ],
+  "title": "WorkerFailure",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/WorkerFailure.schema.json"
+}

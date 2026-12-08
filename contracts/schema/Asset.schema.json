@@ -1,0 +1,250 @@
+{
+  "$defs": {
+    "AssetAnalysis": {
+      "description": "Written by the asset-analyst agent after looking at the media + its source/notes.",
+      "properties": {
+        "summary": {
+          "default": "",
+          "title": "Summary",
+          "type": "string"
+        },
+        "subjects": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Subjects",
+          "type": "array"
+        },
+        "mood": {
+          "default": "",
+          "title": "Mood",
+          "type": "string"
+        },
+        "shot_type": {
+          "default": "",
+          "title": "Shot Type",
+          "type": "string"
+        },
+        "quality": {
+          "default": 3,
+          "title": "Quality",
+          "type": "integer"
+        },
+        "issues": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Issues",
+          "type": "array"
+        },
+        "usable_ranges": {
+          "items": {
+            "$ref": "#/$defs/UsableRange"
+          },
+          "title": "Usable Ranges",
+          "type": "array"
+        },
+        "suggested_uses": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Suggested Uses",
+          "type": "array"
+        },
+        "rights_note": {
+          "default": "",
+          "title": "Rights Note",
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "analyzed_by": {
+          "default": "",
+          "title": "Analyzed By",
+          "type": "string"
+        },
+        "analyzed_at": {
+          "default": "",
+          "title": "Analyzed At",
+          "type": "string"
+        }
+      },
+      "title": "AssetAnalysis",
+      "type": "object"
+    },
+    "UsableRange": {
+      "properties": {
+        "start": {
+          "default": 0.0,
+          "title": "Start",
+          "type": "number"
+        },
+        "end": {
+          "default": 0.0,
+          "title": "End",
+          "type": "number"
+        },
+        "why": {
+          "default": "",
+          "title": "Why",
+          "type": "string"
+        }
+      },
+      "title": "UsableRange",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "image",
+        "video",
+        "audio",
+        "text"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "path": {
+      "title": "Path",
+      "type": "string"
+    },
+    "thumb": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Thumb"
+    },
+    "mime": {
+      "default": "",
+      "title": "Mime",
+      "type": "string"
+    },
+    "width": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Width"
+    },
+    "height": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Height"
+    },
+    "duration": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Duration"
+    },
+    "source": {
+      "default": "upload",
+      "enum": [
+        "upload",
+        "intake",
+        "generated",
+        "motion"
+      ],
+      "title": "Source",
+      "type": "string"
+    },
+    "origin": {
+      "default": "",
+      "title": "Origin",
+      "type": "string"
+    },
+    "notes": {
+      "default": "",
+      "title": "Notes",
+      "type": "string"
+    },
+    "role": {
+      "default": "",
+      "title": "Role",
+      "type": "string"
+    },
+    "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+    },
+    "text": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Text"
+    },
+    "analysis": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AssetAnalysis"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "meta": {
+      "additionalProperties": true,
+      "title": "Meta",
+      "type": "object"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "kind",
+    "name",
+    "path"
+  ],
+  "title": "Asset",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/Asset.schema.json"
+}

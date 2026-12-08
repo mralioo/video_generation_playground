@@ -1,0 +1,8 @@
+{
+  "name": "@montage/studio-js",
+  "version": "1.0.0",
+  "description": "Montage Studio shared kernel for Node services: contract validation (JSON Schemas exported from studio_core) + HTTP helpers",
+  "type": "module",
+  "main": "index.mjs",
+  "dependencies": { "ajv": "^8.20.0", "ajv-formats": "^3.0.1" }
+}

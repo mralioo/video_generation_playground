@@ -1,0 +1,167 @@
+{
+  "$defs": {
+    "Script": {
+      "properties": {
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "logline": {
+          "default": "",
+          "title": "Logline",
+          "type": "string"
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/$defs/ScriptSection"
+          },
+          "title": "Sections",
+          "type": "array"
+        },
+        "asset_requests": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Asset Requests",
+          "type": "array"
+        }
+      },
+      "title": "Script",
+      "type": "object"
+    },
+    "ScriptSection": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "voiceover": {
+          "default": "",
+          "title": "Voiceover",
+          "type": "string"
+        },
+        "on_screen_text": {
+          "default": "",
+          "title": "On Screen Text",
+          "type": "string"
+        },
+        "visual": {
+          "default": "",
+          "title": "Visual",
+          "type": "string"
+        },
+        "duration": {
+          "default": 8.0,
+          "title": "Duration",
+          "type": "number"
+        },
+        "voice_asset_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voice Asset Id"
+        }
+      },
+      "title": "ScriptSection",
+      "type": "object"
+    },
+    "StyleKit": {
+      "properties": {
+        "preset": {
+          "default": "tech-keynote",
+          "title": "Preset",
+          "type": "string"
+        },
+        "mood": {
+          "default": "confident, optimistic, energetic",
+          "title": "Mood",
+          "type": "string"
+        },
+        "palette": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Palette",
+          "type": "array"
+        },
+        "font": {
+          "default": "DejaVu Sans",
+          "title": "Font",
+          "type": "string"
+        },
+        "grade": {
+          "default": "none",
+          "title": "Grade",
+          "type": "string"
+        },
+        "motion_language": {
+          "default": "smooth Ken Burns moves, quick kinetic titles, crossfades on beat",
+          "title": "Motion Language",
+          "type": "string"
+        },
+        "pacing": {
+          "default": "medium",
+          "title": "Pacing",
+          "type": "string"
+        },
+        "visual_prompt": {
+          "default": "",
+          "title": "Visual Prompt",
+          "type": "string"
+        },
+        "negative_prompt": {
+          "default": "blurry, low quality, watermark, distorted text",
+          "title": "Negative Prompt",
+          "type": "string"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        }
+      },
+      "title": "StyleKit",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "script": {
+      "$ref": "#/$defs/Script"
+    },
+    "style": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/StyleKit"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "note": {
+      "default": "",
+      "title": "Note",
+      "type": "string"
+    }
+  },
+  "required": [
+    "script"
+  ],
+  "title": "ScriptUpdate",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/ScriptUpdate.schema.json"
+}

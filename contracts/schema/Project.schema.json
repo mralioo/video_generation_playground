@@ -1,0 +1,1122 @@
+{
+  "$defs": {
+    "Asset": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "image",
+            "video",
+            "audio",
+            "text"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "thumb": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Thumb"
+        },
+        "mime": {
+          "default": "",
+          "title": "Mime",
+          "type": "string"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width"
+        },
+        "height": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height"
+        },
+        "duration": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration"
+        },
+        "source": {
+          "default": "upload",
+          "enum": [
+            "upload",
+            "intake",
+            "generated",
+            "motion"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "origin": {
+          "default": "",
+          "title": "Origin",
+          "type": "string"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        },
+        "role": {
+          "default": "",
+          "title": "Role",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        },
+        "analysis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssetAnalysis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "meta": {
+          "additionalProperties": true,
+          "title": "Meta",
+          "type": "object"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "path"
+      ],
+      "title": "Asset",
+      "type": "object"
+    },
+    "AssetAnalysis": {
+      "description": "Written by the asset-analyst agent after looking at the media + its source/notes.",
+      "properties": {
+        "summary": {
+          "default": "",
+          "title": "Summary",
+          "type": "string"
+        },
+        "subjects": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Subjects",
+          "type": "array"
+        },
+        "mood": {
+          "default": "",
+          "title": "Mood",
+          "type": "string"
+        },
+        "shot_type": {
+          "default": "",
+          "title": "Shot Type",
+          "type": "string"
+        },
+        "quality": {
+          "default": 3,
+          "title": "Quality",
+          "type": "integer"
+        },
+        "issues": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Issues",
+          "type": "array"
+        },
+        "usable_ranges": {
+          "items": {
+            "$ref": "#/$defs/UsableRange"
+          },
+          "title": "Usable Ranges",
+          "type": "array"
+        },
+        "suggested_uses": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Suggested Uses",
+          "type": "array"
+        },
+        "rights_note": {
+          "default": "",
+          "title": "Rights Note",
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "analyzed_by": {
+          "default": "",
+          "title": "Analyzed By",
+          "type": "string"
+        },
+        "analyzed_at": {
+          "default": "",
+          "title": "Analyzed At",
+          "type": "string"
+        }
+      },
+      "title": "AssetAnalysis",
+      "type": "object"
+    },
+    "AudioClip": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "asset_id": {
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "start": {
+          "default": 0.0,
+          "title": "Start",
+          "type": "number"
+        },
+        "duration": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration"
+        },
+        "trim_in": {
+          "default": 0.0,
+          "title": "Trim In",
+          "type": "number"
+        },
+        "volume": {
+          "default": 1.0,
+          "title": "Volume",
+          "type": "number"
+        },
+        "fade_in": {
+          "default": 0.0,
+          "title": "Fade In",
+          "type": "number"
+        },
+        "fade_out": {
+          "default": 0.0,
+          "title": "Fade Out",
+          "type": "number"
+        },
+        "duck": {
+          "default": true,
+          "title": "Duck",
+          "type": "boolean"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "asset_id"
+      ],
+      "title": "AudioClip",
+      "type": "object"
+    },
+    "Brief": {
+      "properties": {
+        "template": {
+          "default": "trailer",
+          "title": "Template",
+          "type": "string"
+        },
+        "product": {
+          "default": "",
+          "title": "Product",
+          "type": "string"
+        },
+        "problem": {
+          "default": "",
+          "title": "Problem",
+          "type": "string"
+        },
+        "solution": {
+          "default": "",
+          "title": "Solution",
+          "type": "string"
+        },
+        "audience": {
+          "default": "",
+          "title": "Audience",
+          "type": "string"
+        },
+        "key_points": {
+          "default": "",
+          "title": "Key Points",
+          "type": "string"
+        },
+        "call_to_action": {
+          "default": "",
+          "title": "Call To Action",
+          "type": "string"
+        },
+        "target_duration": {
+          "default": 90.0,
+          "title": "Target Duration",
+          "type": "number"
+        },
+        "extra": {
+          "default": "",
+          "title": "Extra",
+          "type": "string"
+        }
+      },
+      "title": "Brief",
+      "type": "object"
+    },
+    "LabFrame": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "t": {
+          "title": "T",
+          "type": "number"
+        },
+        "thumb": {
+          "title": "Thumb",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        },
+        "suggestion": {
+          "default": "",
+          "title": "Suggestion",
+          "type": "string"
+        },
+        "action": {
+          "default": "",
+          "title": "Action",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "thumb"
+      ],
+      "title": "LabFrame",
+      "type": "object"
+    },
+    "LabOp": {
+      "description": "One output segment. Output clip = segments concatenated in order (omitted ranges are cut).",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "source_asset_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Asset Id"
+        },
+        "start": {
+          "default": 0.0,
+          "title": "Start",
+          "type": "number"
+        },
+        "end": {
+          "default": 1.0,
+          "title": "End",
+          "type": "number"
+        },
+        "speed": {
+          "default": 1.0,
+          "title": "Speed",
+          "type": "number"
+        },
+        "reverse": {
+          "default": false,
+          "title": "Reverse",
+          "type": "boolean"
+        },
+        "motion": {
+          "default": "none",
+          "title": "Motion",
+          "type": "string"
+        },
+        "grade": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grade"
+        },
+        "text": {
+          "default": "",
+          "title": "Text",
+          "type": "string"
+        },
+        "text_style": {
+          "default": "title",
+          "title": "Text Style",
+          "type": "string"
+        },
+        "text_position": {
+          "default": "center",
+          "title": "Text Position",
+          "type": "string"
+        },
+        "freeze": {
+          "default": 0.0,
+          "title": "Freeze",
+          "type": "number"
+        },
+        "mute": {
+          "default": false,
+          "title": "Mute",
+          "type": "boolean"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "title": "LabOp",
+      "type": "object"
+    },
+    "LabSession": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "asset_id": {
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "range_in": {
+          "default": 0.0,
+          "title": "Range In",
+          "type": "number"
+        },
+        "range_out": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Range Out"
+        },
+        "frames": {
+          "items": {
+            "$ref": "#/$defs/LabFrame"
+          },
+          "title": "Frames",
+          "type": "array"
+        },
+        "plan": {
+          "items": {
+            "$ref": "#/$defs/LabOp"
+          },
+          "title": "Plan",
+          "type": "array"
+        },
+        "plan_summary": {
+          "default": "",
+          "title": "Plan Summary",
+          "type": "string"
+        },
+        "results": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Results",
+          "type": "array"
+        }
+      },
+      "required": [
+        "asset_id"
+      ],
+      "title": "LabSession",
+      "type": "object"
+    },
+    "OverlayClip": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "default": "text",
+          "enum": [
+            "text",
+            "image"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "start": {
+          "default": 0.0,
+          "title": "Start",
+          "type": "number"
+        },
+        "duration": {
+          "default": 3.0,
+          "title": "Duration",
+          "type": "number"
+        },
+        "text": {
+          "default": "",
+          "title": "Text",
+          "type": "string"
+        },
+        "asset_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asset Id"
+        },
+        "style": {
+          "default": "title",
+          "title": "Style",
+          "type": "string"
+        },
+        "position": {
+          "default": "center",
+          "title": "Position",
+          "type": "string"
+        },
+        "animation": {
+          "default": "fade",
+          "title": "Animation",
+          "type": "string"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Color"
+        },
+        "scale": {
+          "default": 1.0,
+          "title": "Scale",
+          "type": "number"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "title": "OverlayClip",
+      "type": "object"
+    },
+    "ProjectContext": {
+      "description": "What the project is about \u2014 filled by the context-analyst agent from the linked folder.",
+      "properties": {
+        "folder": {
+          "default": "",
+          "title": "Folder",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "done_so_far": {
+          "default": "",
+          "title": "Done So Far",
+          "type": "string"
+        },
+        "key_facts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Key Facts",
+          "type": "array"
+        },
+        "audience": {
+          "default": "",
+          "title": "Audience",
+          "type": "string"
+        },
+        "tone": {
+          "default": "",
+          "title": "Tone",
+          "type": "string"
+        },
+        "open_questions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Open Questions",
+          "type": "array"
+        },
+        "sources": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sources",
+          "type": "array"
+        },
+        "updated_at": {
+          "default": "",
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "title": "ProjectContext",
+      "type": "object"
+    },
+    "Render": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "quality": {
+          "default": "draft",
+          "title": "Quality",
+          "type": "string"
+        },
+        "duration": {
+          "default": 0.0,
+          "title": "Duration",
+          "type": "number"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "size_bytes": {
+          "default": 0,
+          "title": "Size Bytes",
+          "type": "integer"
+        },
+        "checkpoint_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checkpoint Id"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "Render",
+      "type": "object"
+    },
+    "Script": {
+      "properties": {
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "logline": {
+          "default": "",
+          "title": "Logline",
+          "type": "string"
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/$defs/ScriptSection"
+          },
+          "title": "Sections",
+          "type": "array"
+        },
+        "asset_requests": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Asset Requests",
+          "type": "array"
+        }
+      },
+      "title": "Script",
+      "type": "object"
+    },
+    "ScriptSection": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "voiceover": {
+          "default": "",
+          "title": "Voiceover",
+          "type": "string"
+        },
+        "on_screen_text": {
+          "default": "",
+          "title": "On Screen Text",
+          "type": "string"
+        },
+        "visual": {
+          "default": "",
+          "title": "Visual",
+          "type": "string"
+        },
+        "duration": {
+          "default": 8.0,
+          "title": "Duration",
+          "type": "number"
+        },
+        "voice_asset_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voice Asset Id"
+        }
+      },
+      "title": "ScriptSection",
+      "type": "object"
+    },
+    "Settings": {
+      "properties": {
+        "aspect": {
+          "default": "16:9",
+          "title": "Aspect",
+          "type": "string"
+        },
+        "fps": {
+          "default": 30,
+          "title": "Fps",
+          "type": "integer"
+        },
+        "voice_provider": {
+          "default": "gradium",
+          "title": "Voice Provider",
+          "type": "string"
+        },
+        "voice_id": {
+          "default": "",
+          "title": "Voice Id",
+          "type": "string"
+        },
+        "voice_speed": {
+          "default": 0.0,
+          "title": "Voice Speed",
+          "type": "number"
+        },
+        "director_model": {
+          "default": "claude-fable-5-2",
+          "title": "Director Model",
+          "type": "string"
+        },
+        "director_effort": {
+          "default": "high",
+          "title": "Director Effort",
+          "type": "string"
+        },
+        "assistant_model": {
+          "default": "claude-opus-5-5",
+          "title": "Assistant Model",
+          "type": "string"
+        },
+        "critic_model": {
+          "default": "claude-opus-5-5",
+          "title": "Critic Model",
+          "type": "string"
+        },
+        "critic_rounds": {
+          "default": 2,
+          "title": "Critic Rounds",
+          "type": "integer"
+        },
+        "critic_threshold": {
+          "default": 8,
+          "title": "Critic Threshold",
+          "type": "integer"
+        }
+      },
+      "title": "Settings",
+      "type": "object"
+    },
+    "StyleKit": {
+      "properties": {
+        "preset": {
+          "default": "tech-keynote",
+          "title": "Preset",
+          "type": "string"
+        },
+        "mood": {
+          "default": "confident, optimistic, energetic",
+          "title": "Mood",
+          "type": "string"
+        },
+        "palette": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Palette",
+          "type": "array"
+        },
+        "font": {
+          "default": "DejaVu Sans",
+          "title": "Font",
+          "type": "string"
+        },
+        "grade": {
+          "default": "none",
+          "title": "Grade",
+          "type": "string"
+        },
+        "motion_language": {
+          "default": "smooth Ken Burns moves, quick kinetic titles, crossfades on beat",
+          "title": "Motion Language",
+          "type": "string"
+        },
+        "pacing": {
+          "default": "medium",
+          "title": "Pacing",
+          "type": "string"
+        },
+        "visual_prompt": {
+          "default": "",
+          "title": "Visual Prompt",
+          "type": "string"
+        },
+        "negative_prompt": {
+          "default": "blurry, low quality, watermark, distorted text",
+          "title": "Negative Prompt",
+          "type": "string"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        }
+      },
+      "title": "StyleKit",
+      "type": "object"
+    },
+    "Timeline": {
+      "properties": {
+        "video": {
+          "items": {
+            "$ref": "#/$defs/VideoClip"
+          },
+          "title": "Video",
+          "type": "array"
+        },
+        "overlays": {
+          "items": {
+            "$ref": "#/$defs/OverlayClip"
+          },
+          "title": "Overlays",
+          "type": "array"
+        },
+        "voice": {
+          "items": {
+            "$ref": "#/$defs/AudioClip"
+          },
+          "title": "Voice",
+          "type": "array"
+        },
+        "music": {
+          "items": {
+            "$ref": "#/$defs/AudioClip"
+          },
+          "title": "Music",
+          "type": "array"
+        },
+        "director_summary": {
+          "default": "",
+          "title": "Director Summary",
+          "type": "string"
+        }
+      },
+      "title": "Timeline",
+      "type": "object"
+    },
+    "Transition": {
+      "properties": {
+        "type": {
+          "default": "cut",
+          "title": "Type",
+          "type": "string"
+        },
+        "duration": {
+          "default": 0.0,
+          "title": "Duration",
+          "type": "number"
+        }
+      },
+      "title": "Transition",
+      "type": "object"
+    },
+    "UsableRange": {
+      "properties": {
+        "start": {
+          "default": 0.0,
+          "title": "Start",
+          "type": "number"
+        },
+        "end": {
+          "default": 0.0,
+          "title": "End",
+          "type": "number"
+        },
+        "why": {
+          "default": "",
+          "title": "Why",
+          "type": "string"
+        }
+      },
+      "title": "UsableRange",
+      "type": "object"
+    },
+    "VideoClip": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "asset_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asset Id"
+        },
+        "color": {
+          "default": "#0B0F19",
+          "title": "Color",
+          "type": "string"
+        },
+        "duration": {
+          "default": 4.0,
+          "title": "Duration",
+          "type": "number"
+        },
+        "trim_in": {
+          "default": 0.0,
+          "title": "Trim In",
+          "type": "number"
+        },
+        "motion": {
+          "default": "none",
+          "title": "Motion",
+          "type": "string"
+        },
+        "grade": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grade"
+        },
+        "transition": {
+          "$ref": "#/$defs/Transition"
+        },
+        "label": {
+          "default": "",
+          "title": "Label",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "title": "VideoClip",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "default": "Untitled montage",
+      "title": "Name",
+      "type": "string"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+    },
+    "brief": {
+      "$ref": "#/$defs/Brief"
+    },
+    "style": {
+      "$ref": "#/$defs/StyleKit"
+    },
+    "script": {
+      "$ref": "#/$defs/Script"
+    },
+    "settings": {
+      "$ref": "#/$defs/Settings"
+    },
+    "context": {
+      "$ref": "#/$defs/ProjectContext"
+    },
+    "assets": {
+      "items": {
+        "$ref": "#/$defs/Asset"
+      },
+      "title": "Assets",
+      "type": "array"
+    },
+    "timeline": {
+      "$ref": "#/$defs/Timeline"
+    },
+    "renders": {
+      "items": {
+        "$ref": "#/$defs/Render"
+      },
+      "title": "Renders",
+      "type": "array"
+    },
+    "lab": {
+      "items": {
+        "$ref": "#/$defs/LabSession"
+      },
+      "title": "Lab",
+      "type": "array"
+    }
+  },
+  "title": "Project",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/Project.schema.json"
+}

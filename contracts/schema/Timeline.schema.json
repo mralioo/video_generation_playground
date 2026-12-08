@@ -1,0 +1,272 @@
+{
+  "$defs": {
+    "AudioClip": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "asset_id": {
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "start": {
+          "default": 0.0,
+          "title": "Start",
+          "type": "number"
+        },
+        "duration": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration"
+        },
+        "trim_in": {
+          "default": 0.0,
+          "title": "Trim In",
+          "type": "number"
+        },
+        "volume": {
+          "default": 1.0,
+          "title": "Volume",
+          "type": "number"
+        },
+        "fade_in": {
+          "default": 0.0,
+          "title": "Fade In",
+          "type": "number"
+        },
+        "fade_out": {
+          "default": 0.0,
+          "title": "Fade Out",
+          "type": "number"
+        },
+        "duck": {
+          "default": true,
+          "title": "Duck",
+          "type": "boolean"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "asset_id"
+      ],
+      "title": "AudioClip",
+      "type": "object"
+    },
+    "OverlayClip": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "default": "text",
+          "enum": [
+            "text",
+            "image"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "start": {
+          "default": 0.0,
+          "title": "Start",
+          "type": "number"
+        },
+        "duration": {
+          "default": 3.0,
+          "title": "Duration",
+          "type": "number"
+        },
+        "text": {
+          "default": "",
+          "title": "Text",
+          "type": "string"
+        },
+        "asset_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asset Id"
+        },
+        "style": {
+          "default": "title",
+          "title": "Style",
+          "type": "string"
+        },
+        "position": {
+          "default": "center",
+          "title": "Position",
+          "type": "string"
+        },
+        "animation": {
+          "default": "fade",
+          "title": "Animation",
+          "type": "string"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Color"
+        },
+        "scale": {
+          "default": 1.0,
+          "title": "Scale",
+          "type": "number"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "title": "OverlayClip",
+      "type": "object"
+    },
+    "Transition": {
+      "properties": {
+        "type": {
+          "default": "cut",
+          "title": "Type",
+          "type": "string"
+        },
+        "duration": {
+          "default": 0.0,
+          "title": "Duration",
+          "type": "number"
+        }
+      },
+      "title": "Transition",
+      "type": "object"
+    },
+    "VideoClip": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "asset_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asset Id"
+        },
+        "color": {
+          "default": "#0B0F19",
+          "title": "Color",
+          "type": "string"
+        },
+        "duration": {
+          "default": 4.0,
+          "title": "Duration",
+          "type": "number"
+        },
+        "trim_in": {
+          "default": 0.0,
+          "title": "Trim In",
+          "type": "number"
+        },
+        "motion": {
+          "default": "none",
+          "title": "Motion",
+          "type": "string"
+        },
+        "grade": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grade"
+        },
+        "transition": {
+          "$ref": "#/$defs/Transition"
+        },
+        "label": {
+          "default": "",
+          "title": "Label",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "title": "VideoClip",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "video": {
+      "items": {
+        "$ref": "#/$defs/VideoClip"
+      },
+      "title": "Video",
+      "type": "array"
+    },
+    "overlays": {
+      "items": {
+        "$ref": "#/$defs/OverlayClip"
+      },
+      "title": "Overlays",
+      "type": "array"
+    },
+    "voice": {
+      "items": {
+        "$ref": "#/$defs/AudioClip"
+      },
+      "title": "Voice",
+      "type": "array"
+    },
+    "music": {
+      "items": {
+        "$ref": "#/$defs/AudioClip"
+      },
+      "title": "Music",
+      "type": "array"
+    },
+    "director_summary": {
+      "default": "",
+      "title": "Director Summary",
+      "type": "string"
+    }
+  },
+  "title": "Timeline",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/Timeline.schema.json"
+}

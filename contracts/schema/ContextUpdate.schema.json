@@ -1,0 +1,135 @@
+{
+  "$defs": {
+    "Brief": {
+      "properties": {
+        "template": {
+          "default": "trailer",
+          "title": "Template",
+          "type": "string"
+        },
+        "product": {
+          "default": "",
+          "title": "Product",
+          "type": "string"
+        },
+        "problem": {
+          "default": "",
+          "title": "Problem",
+          "type": "string"
+        },
+        "solution": {
+          "default": "",
+          "title": "Solution",
+          "type": "string"
+        },
+        "audience": {
+          "default": "",
+          "title": "Audience",
+          "type": "string"
+        },
+        "key_points": {
+          "default": "",
+          "title": "Key Points",
+          "type": "string"
+        },
+        "call_to_action": {
+          "default": "",
+          "title": "Call To Action",
+          "type": "string"
+        },
+        "target_duration": {
+          "default": 90.0,
+          "title": "Target Duration",
+          "type": "number"
+        },
+        "extra": {
+          "default": "",
+          "title": "Extra",
+          "type": "string"
+        }
+      },
+      "title": "Brief",
+      "type": "object"
+    },
+    "ProjectContext": {
+      "description": "What the project is about \u2014 filled by the context-analyst agent from the linked folder.",
+      "properties": {
+        "folder": {
+          "default": "",
+          "title": "Folder",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "done_so_far": {
+          "default": "",
+          "title": "Done So Far",
+          "type": "string"
+        },
+        "key_facts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Key Facts",
+          "type": "array"
+        },
+        "audience": {
+          "default": "",
+          "title": "Audience",
+          "type": "string"
+        },
+        "tone": {
+          "default": "",
+          "title": "Tone",
+          "type": "string"
+        },
+        "open_questions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Open Questions",
+          "type": "array"
+        },
+        "sources": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sources",
+          "type": "array"
+        },
+        "updated_at": {
+          "default": "",
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "title": "ProjectContext",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "context": {
+      "$ref": "#/$defs/ProjectContext"
+    },
+    "brief": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Brief"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "context"
+  ],
+  "title": "ContextUpdate",
+  "type": "object",
+  "$id": "https://montage.studio/contracts/1.0/ContextUpdate.schema.json"
+}
