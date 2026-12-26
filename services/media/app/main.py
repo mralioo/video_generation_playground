@@ -1,7 +1,7 @@
 """
 media service — every ffmpeg operation (Rendering bounded context).
 
-POST /probe          ProbeRequest         → ProbeResult        dimensions, duration, thumbnail
+POST /probe          ProbeRequest         → ProbeResult        dimensions, duration, thumbnail, faces, beats
 POST /contact-sheet  ContactSheetRequest  → ContactSheetResult frame grid for vision models
 POST /render         RenderRequest        → RenderResult       timeline → mp4
 POST /lab/frames     FramesRequest        → FramesResult       Clip Lab filmstrip
@@ -16,7 +16,7 @@ from studio_core.contracts import (
 from studio_core.domain import timeline_duration
 from studio_core.worker import WorkerError, create_worker_app, run_job
 
-from . import lab_ops, render
+from . import lab_ops, look, render
 
 app = create_worker_app("media")
 
@@ -26,7 +26,9 @@ async def probe(req: ProbeRequest):
     def work(_):
         if not storage.abs_path(req.project_id, req.asset.path).exists():
             raise WorkerError(f"file not found: {req.asset.path}")
-        return ProbeResult(asset=storage.make_thumb(req.project_id, req.asset.model_copy(deep=True)))
+        asset = storage.make_thumb(req.project_id, req.asset.model_copy(deep=True))
+        asset.meta.update(look.learn(storage.abs_path(req.project_id, asset.path), asset.kind))
+        return ProbeResult(asset=asset)
     return await run_job(req, work)
 
 

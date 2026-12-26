@@ -119,8 +119,9 @@ def make_thumb(pid: str, asset: Asset) -> Asset:
     asset.mime = asset.mime or (mimetypes.guess_type(src.name)[0] or "")
     try:
         if asset.kind == "image":
-            from PIL import Image
+            from PIL import Image, ImageOps
             with Image.open(src) as im:
+                im = ImageOps.exif_transpose(im)      # as it was held, as every browser shows it
                 asset.width, asset.height = im.size
                 im = im.convert("RGB")
                 im.thumbnail((640, 640))

@@ -11,7 +11,7 @@ Domain rules for the Project aggregate — pure functions, no I/O.
 from __future__ import annotations
 
 from studio_core.domain import (
-    ASPECTS, GRADES, MOTIONS, OVERLAY_ANIMATIONS, OVERLAY_POSITIONS, OVERLAY_STYLES, TRANSITIONS,
+    ASPECTS, FITS, GRADES, MOTIONS, OVERLAY_ANIMATIONS, OVERLAY_POSITIONS, OVERLAY_STYLES, TRANSITIONS,
     AudioClip, Brief, LabOp, LabSession, OverlayClip, Project, Script, ScriptSection, Settings, StyleKit, Timeline,
     Transition, VideoClip,
 )
@@ -86,7 +86,8 @@ def sanitize_timeline(p: Project, data: dict) -> tuple[Timeline, list[str]]:
         ttype = _pick(tr.get("type"), TRANSITIONS, "cut")
         video.append(VideoClip(
             asset_id=aid, color=c.get("color") or "#0B0F19", duration=round(dur, 3), trim_in=round(trim, 3),
-            motion=_pick(c.get("motion"), MOTIONS, "none"),
+            motion=_pick(c.get("motion"), MOTIONS, "none"), fit=_pick(c.get("fit"), FITS, "auto"),
+            motion_amount=max(0.0, min(2.0, float(c.get("motion_amount") if c.get("motion_amount") is not None else 1.0))),
             grade=c.get("grade") if c.get("grade") in GRADES else None,
             transition=Transition(type=ttype, duration=0.0 if ttype == "cut" else min(2.0, float(tr.get("duration") or 0.5))),
             label=str(c.get("label", ""))[:80], note=str(c.get("note", ""))[:400],

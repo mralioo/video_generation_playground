@@ -12,6 +12,7 @@ x-worker: &worker
   env_file: [{ path: .env, required: false }]
   environment:
     STUDIO_DATA_DIR: /data
+    INTERNAL_TOKEN: ${INTERNAL_TOKEN:-change-me}      # for the progress they report to studio-api
   volumes:
     - ${STUDIO_DATA:-./studio_data}:/data
   expose: ["8000"]

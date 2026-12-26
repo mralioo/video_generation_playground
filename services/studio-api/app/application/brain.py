@@ -152,7 +152,9 @@ def _director_schema(p: Project) -> str:
       "color": "#hex (only for colour cards)",
       "duration": seconds,
       "trim_in": seconds into a video asset to start from (0 for images),
-      "motion": one of {MOTIONS}  (Ken Burns move for stills; usually "none" for video),
+      "motion": one of {MOTIONS}  (camera move for stills; usually "none" for video),
+      "motion_amount": 0.4 (very calm) … 1 (usual) … 1.5 (strong),
+      "fit": "auto" (whole on a blurred ground when filling the frame would cut off much) | "fill" | "whole",
       "grade": one of {GRADES} or null for project default,
       "transition": {{"type": one of {TRANSITIONS}, "duration": seconds (0 for cut)}},
       "label": "short name", "note": "why this shot here"}}
