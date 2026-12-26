@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 import traceback
 from typing import Any, Callable
@@ -63,9 +64,10 @@ def _reporter(req: WorkerRequest) -> Callable[[float, str], None]:
         last["t"] = now
         try:
             httpx.post(req.callback_url, json=Progress(job_id=req.job_id, progress=round(fraction, 3),
-                                                       message=message).model_dump(), timeout=5)
+                                                       message=message).model_dump(), timeout=5,
+                       headers={"X-Internal-Token": os.environ.get("INTERNAL_TOKEN", "")}).raise_for_status()
         except Exception as e:  # progress is best-effort
-            log.debug("progress callback failed: %s", e)
+            log.warning("progress callback failed: %s", e)
     return progress
 
 

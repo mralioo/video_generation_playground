@@ -35,6 +35,33 @@ Without Docker: run `make install`, then `make db`, then `make dev`, and open ht
 5. **Export**: final render. It becomes a **final product** pinned to the checkpoint that produced it.
 6. **History**: every AI step saves a checkpoint before and after, so you can preview or restore any version.
 
+## A film from your pictures, by hand
+
+**Edit › Pictures** is the quickest way, and it uses no outside service:
+
+1. **Add pictures**: as many as you like; hundreds are fine. Drop them on the page, or take all from the bin.
+2. **Put in order**: by day, by name, turned round or mixed. Or drag them (Shift and Ctrl choose several), or use the arrows (Alt + arrow keys).
+3. **Style**: *Smooth*, *Gentle*, *Cinematic*, *Lively* or *Classic*. It chooses a fitting change between each two pictures, and lets
+   the camera go to the faces. **To the beat** puts the changes on the beat of your music.
+4. **Transition** (30 of them) and **Camera** (15) change the chosen shots, or all of them. They move under the mouse.
+5. In **Shot**, click on the picture where the camera should look. *Show it whole* puts an upright picture on a blurred ground.
+
+Titles and captions stay with their picture when it moves. Faces, brightness, the day and the beat are found in the `media` service
+with OpenCV and numpy, on your machine.
+
+### Why nothing shakes
+
+ffmpeg's `zoompan` moves its window by whole pixels, so slow zooms jump ([ticket 4298](https://ffmpeg.org/pipermail/ffmpeg-trac/2025-April/073192.html)).
+`services/media/app/compose.py` makes each frame itself, at parts of a pixel, and hands it to ffmpeg. Measured on a zoom of 6 s:
+
+| | largest jump between two frames | frames in which the picture went backwards |
+|---|---|---|
+| `zoompan`, 960x540 | 1.42 px | 106 of 180 |
+| now, 960x540 | 0.06 px | 0 |
+| now, 1920x1080 | 0.09 px | 0 |
+
+`make test` measures it again.
+
 ## Architecture
 
 The app is split into DDD bounded contexts. Each one runs as its own Docker service, and they communicate

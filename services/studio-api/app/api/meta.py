@@ -7,10 +7,11 @@ from pydantic import BaseModel
 from studio_core import keys
 from studio_core.contracts import CONTRACTS_VERSION, Voice, VoiceListRequest
 from studio_core.domain import (
-    ASPECTS, GRADES, MOTIONS, OVERLAY_ANIMATIONS, OVERLAY_POSITIONS, OVERLAY_STYLES, TRANSITIONS,
+    ASPECTS, FITS, GRADES, MOTIONS, OVERLAY_ANIMATIONS, OVERLAY_POSITIONS, OVERLAY_STYLES, TRANSITIONS,
 )
 
 from ..application.crew import WORKFLOWS
+from ..domain.arrange import LOOKS
 from ..domain.presets import STYLE_PRESETS, TEMPLATES
 from ..infrastructure import llm
 from ..infrastructure.repositories import settings
@@ -50,7 +51,8 @@ async def meta():
         "workflows": WORKFLOWS,
         "enums": {"transitions": TRANSITIONS, "motions": MOTIONS, "grades": GRADES,
                   "overlay_styles": OVERLAY_STYLES, "overlay_positions": OVERLAY_POSITIONS,
-                  "overlay_animations": OVERLAY_ANIMATIONS, "aspects": list(ASPECTS)},
+                  "overlay_animations": OVERLAY_ANIMATIONS, "aspects": list(ASPECTS), "fits": FITS},
+        "looks": {k: {"label": v["label"], "about": v["about"], "seconds": v["seconds"]} for k, v in LOOKS.items()},
     }
 
 

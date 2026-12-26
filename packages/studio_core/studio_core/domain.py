@@ -44,14 +44,16 @@ ASPECTS: dict[str, tuple[int, int]] = {
 }
 
 TRANSITIONS = [
-    "cut", "fade", "fadeblack", "fadewhite", "dissolve", "wipeleft", "wiperight",
-    "slideleft", "slideright", "slideup", "circleopen", "circleclose", "zoomin",
-    "smoothleft", "smoothright", "pixelize", "radial",
+    "cut", "fade", "dissolve", "lightfade", "blur", "lightleak", "fadeblack", "fadewhite", "zoomin", "zoomout",
+    "pushleft", "pushright", "pushup", "pushdown", "whipleft", "whipright",
+    "slideleft", "slideright", "slideup", "slidedown", "wipeleft", "wiperight", "wipeup", "wipedown",
+    "smoothleft", "smoothright", "diagonal", "circleopen", "circleclose", "radial", "pixelize",
 ]
 MOTIONS = [
-    "none", "zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down",
-    "zoom_in_left", "zoom_in_right",
+    "none", "zoom_in", "zoom_out", "zoom_in_left", "zoom_in_right", "zoom_out_left", "zoom_out_right",
+    "pan_left", "pan_right", "pan_up", "pan_down", "drift_left", "drift_right", "drift_up", "drift_down",
 ]
+FITS = ["fill", "auto", "whole"]           # fill the frame · whole when filling would cut off much · always whole
 GRADES = ["none", "warm", "cool", "mono", "cinematic", "vivid", "fade", "noir"]
 OVERLAY_STYLES = ["title", "subtitle", "kicker", "lower_third", "caption", "stat", "cta", "quote"]
 OVERLAY_POSITIONS = [
@@ -191,6 +193,9 @@ class VideoClip(BaseModel):
     duration: float = 4.0
     trim_in: float = 0.0
     motion: str = "none"
+    motion_amount: float = Field(1.0, ge=0, le=2)   # how far the camera goes; 1 is the usual
+    fit: Literal["fill", "auto", "whole"] = "fill"
+    focus: list[float] | None = Field(None, min_length=2, max_length=2)   # [x, y] 0 … 1: what the camera looks at (None → asset.meta.focus)
     grade: str | None = None               # None → project default
     transition: Transition = Field(default_factory=Transition)
     label: str = ""

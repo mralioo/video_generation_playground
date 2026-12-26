@@ -201,6 +201,40 @@
           "title": "Motion",
           "type": "string"
         },
+        "motion_amount": {
+          "default": 1.0,
+          "maximum": 2,
+          "minimum": 0,
+          "title": "Motion Amount",
+          "type": "number"
+        },
+        "fit": {
+          "default": "fill",
+          "enum": [
+            "fill",
+            "auto",
+            "whole"
+          ],
+          "title": "Fit",
+          "type": "string"
+        },
+        "focus": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Focus"
+        },
         "grade": {
           "anyOf": [
             {

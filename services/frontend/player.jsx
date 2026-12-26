@@ -1,5 +1,5 @@
 // player.jsx — shared playback clock + live composited preview of the timeline
-// (approximates the ffmpeg render: transitions, Ken Burns, grades, kinetic titles, ducking).
+// (the camera as in the render; transitions, grades, titles and ducking come close to it).
 
 function createClock() {
   const c = {
@@ -52,38 +52,6 @@ function fadeAlpha(t, a, b, anim) {
   if (t < a) return 0; if (t < a + f) return (t - a) / f; if (t < b - f) return 1; if (t < b) return (b - t) / f; return 0;
 }
 
-function motionTransform(motion, p) {
-  const z = (s, x = 0, y = 0) => `scale(${s}) translate(${x}%, ${y}%)`;
-  const lim = (s) => ((s - 1) / (2 * s)) * 100;
-  switch (motion) {
-    case "zoom_in": return z(1 + 0.18 * p);
-    case "zoom_out": return z(1.18 - 0.18 * p);
-    case "pan_left": return z(1.15, -lim(1.15) + 2 * lim(1.15) * p);
-    case "pan_right": return z(1.15, lim(1.15) - 2 * lim(1.15) * p);
-    case "pan_up": return z(1.15, 0, -lim(1.15) + 2 * lim(1.15) * p);
-    case "pan_down": return z(1.15, 0, lim(1.15) - 2 * lim(1.15) * p);
-    case "zoom_in_left": { const s = 1 + 0.2 * p; return z(s, lim(s) * 0.5); }
-    case "zoom_in_right": { const s = 1 + 0.2 * p; return z(s, -lim(s) * 0.5); }
-    default: return "none";
-  }
-}
-
-function transitionStyle(type, f) {
-  if (f >= 1) return {};
-  switch (type) {
-    case "slideleft": case "smoothleft": return { transform: `translateX(${(1 - f) * 100}%)` };
-    case "slideright": case "smoothright": return { transform: `translateX(${-(1 - f) * 100}%)` };
-    case "slideup": return { transform: `translateY(${(1 - f) * 100}%)` };
-    case "wipeleft": return { clipPath: `inset(0 0 0 ${(1 - f) * 100}%)` };
-    case "wiperight": return { clipPath: `inset(0 ${(1 - f) * 100}% 0 0)` };
-    case "circleopen": case "radial": return { clipPath: `circle(${f * 75}% at 50% 50%)` };
-    case "circleclose": return { opacity: f };
-    case "zoomin": return { opacity: f, transform: `scale(${1.2 - 0.2 * f})` };
-    case "fadeblack": case "fadewhite": return { opacity: Math.max(0, f * 2 - 1) };
-    default: return { opacity: f };
-  }
-}
-
 // keeps a <video>/<audio> element in sync with the clock
 function useMediaSync(ref, { active, local, playing, volume = 1 }) {
   useEffect(() => {
@@ -101,26 +69,26 @@ function useMediaSync(ref, { active, local, playing, volume = 1 }) {
   });
 }
 
-function VideoLayer({ project, clip, start, idx, prevOverlap, clock, W }) {
+function VideoLayer({ project, clip, start, clock, style, ratio }) {
   const asset = assetById(project, clip.asset_id);
-  const t = clock.t;
-  const local = t - start;
+  const local = clock.t - start;
   const active = local >= 0 && local < clip.duration;
   const ref = useRef(null);
   useMediaSync(ref, { active, local: clip.trim_in + Math.max(0, local), playing: clock.playing, volume: 0 });
-  const p = Math.max(0, Math.min(1, local / clip.duration));
-  const f = idx > 0 && prevOverlap > 0 ? Math.min(1, Math.max(0, local / prevOverlap)) : 1;
   const grade = GRADE_CSS[clip.grade || project.style.grade || "none"] || "";
-  const ts = transitionStyle(clip.transition.type, f);
-  const style = { display: active ? "block" : "none", filter: grade || undefined, ...ts };
-  const mt = motionTransform(clip.motion, p);
-  if (!asset) return <div className="layer" style={{ ...style, background: clip.color || "#0B0F19" }} />;
-  const src = mediaUrl(project.id, asset.path);
+  const outer = { display: active ? "block" : "none", ...style };
+  if (!asset) return <div className="layer" style={{ ...outer, background: clip.color || "#0B0F19" }} />;
+  const src = mediaUrl(project.id, asset.path), at = placed(asset, clip, ratio);
+  const cam = camTransform(camView(clip.motion, clamp(local / clip.duration, 0, 1), clip.motion_amount ?? 1, asset.kind === "image" ? at.focus : null));
+  const own = at.whole ? { objectFit: "contain", inset: "7%", width: "86%", height: "86%" } : { objectPosition: at.position };
   return (
-    <div className="layer" style={style}>
-      {asset.kind === "video"
-        ? <video ref={ref} src={src} muted playsInline preload="auto" style={{ transform: mt }} />
-        : <img src={src} style={{ transform: mt }} draggable={false} />}
+    <div className="layer" style={outer}>
+      <div className="cam" style={{ transform: cam, filter: grade || undefined }}>
+        {at.whole && <img className="ground" src={mediaUrl(project.id, asset.thumb) || src} alt="" draggable={false} />}
+        {asset.kind === "video"
+          ? <video ref={ref} src={src} muted playsInline preload="auto" style={own} />
+          : <img src={src} alt="" style={own} draggable={false} />}
+      </div>
     </div>
   );
 }
@@ -204,11 +172,20 @@ function Player({ project, clock }) {
         {tl.video.map((c, i) => {
           const s = starts[i];
           if (t < s - 1.5 || t > s + c.duration + 0.5) return null; // mount only around the playhead
-          const overlap = i > 0 ? Math.max(0, starts[i - 1] + tl.video[i - 1].duration - s) : 0;
-          return <VideoLayer key={c.id} project={project} clip={c} start={s} idx={i} prevOverlap={overlap} clock={clock} W={W} />;
+          const over = (k) => (k > 0 && k < tl.video.length ? Math.max(0, starts[k - 1] + tl.video[k - 1].duration - starts[k]) : 0);
+          const mine = over(i), next = over(i + 1);
+          let style = {};
+          if (mine > 0 && t < s + mine) style = changeStyles(c.transition.type, (t - s) / mine).b;
+          else if (next > 0 && t >= starts[i + 1]) style = changeStyles(tl.video[i + 1].transition.type, (t - starts[i + 1]) / next).a;
+          return <VideoLayer key={c.id} project={project} clip={c} start={s} clock={clock} style={style} ratio={ratio} />;
+        })}
+        {tl.video.map((c, i) => {
+          const o = i > 0 ? Math.max(0, starts[i - 1] + tl.video[i - 1].duration - starts[i]) : 0, f = (t - starts[i]) / o;
+          const st = o > 0 && f > 0 && f < 1 ? changeStyles(c.transition.type, f).over : null;
+          return st && <div key={"over" + c.id} className="layer" style={st} />;
         })}
         {tl.overlays.map((o) => <OverlayView key={o.id} project={project} o={o} t={t} W={W} H={H} />)}
-        {!tl.video.length && <div className="layer" style={{ display: "grid", placeItems: "center", color: "var(--tx-dim)", fontSize: 12 }}>Empty timeline — ask the Director, or drag assets down</div>}
+        {!tl.video.length && <div className="layer" style={{ display: "grid", placeItems: "center", color: "var(--tx-dim)", fontSize: 12 }}>No pictures yet. Add them below.</div>}
       </div>
       {tl.voice.map((c) => <AudioLayer key={c.id} project={project} clip={c} clock={clock} gain={1} />)}
       {tl.music.map((c) => <AudioLayer key={c.id} project={project} clip={c} clock={clock} gain={voiceActive && c.duck ? 0.3 : 1} />)}

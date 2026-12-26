@@ -21,7 +21,8 @@ serve("motion", {
     const stem = `${safe(req.name)}_${Date.now()}`;
     const rel = `assets/motion_${stem}.mp4`, poster = `thumbs/motion_${stem}.jpg`;
     const progress = (p, message) => req.callback_url && req.job_id &&
-      postJson(req.callback_url, { job_id: req.job_id, progress: p, message }, { timeoutMs: 5000 }).catch(() => {});
+      postJson(req.callback_url, { job_id: req.job_id, progress: p, message }, {
+        timeoutMs: 5000, headers: { "x-internal-token": process.env.INTERNAL_TOKEN ?? "" } }).catch(() => {});
     const { frames, errors } = await renderVideo(req.spec, join(pdir(req.project_id), rel), join(pdir(req.project_id), poster), progress);
     if (errors.length) console.warn("motion page errors:", errors);
     return validate("MotionRenderResult", { path: rel, poster, duration: frames / req.spec.fps, frames });

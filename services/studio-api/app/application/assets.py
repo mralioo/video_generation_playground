@@ -13,6 +13,7 @@ Files are *copied* into the project (the intake folder is never modified).
 """
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
@@ -44,6 +45,27 @@ async def register(pid: str, asset: Asset, job_id: str | None = None) -> Asset:
         asset.text = storage.abs_path(pid, asset.path).read_text(encoding="utf-8", errors="replace")[:20000]
     await projects.mutate(pid, lambda p: p.assets.append(asset))
     return asset
+
+
+async def look_again(pid: str, wanted: set[str]) -> int:
+    """Pictures and music that came in before the studio learned to look at them (faces, beats) are looked at now."""
+    proj = await projects.get(pid)
+    todo = [a for a in proj.assets if a.id in wanted and a.kind in ("image", "audio") and "look" not in a.meta]
+    few = asyncio.Semaphore(4)
+
+    async def one(a: Asset) -> Asset:
+        async with few:
+            return await probe(pid, a)
+    seen = {a.id: a for a in await asyncio.gather(*(one(a) for a in todo))}
+
+    def apply(p: Project):
+        for a in p.assets:
+            if a.id in seen:
+                a.meta = {**a.meta, **seen[a.id].meta}
+                a.width, a.height, a.thumb = seen[a.id].width, seen[a.id].height, seen[a.id].thumb
+    if seen:
+        await projects.mutate(pid, apply)
+    return len(seen)
 
 
 # ── intake ───────────────────────────────────────────────────────────────────

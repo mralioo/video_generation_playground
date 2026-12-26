@@ -6,7 +6,7 @@ import shutil
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import PlainTextResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from studio_core import storage
 from studio_core.domain import (
@@ -15,8 +15,10 @@ from studio_core.domain import (
 )
 
 from ..application import assets as asset_app, brain, context as context_app, history, jobs
+from ..domain.arrange import Look, arrange
 from ..domain.rules import new_project, remove_asset
 from ..infrastructure.repositories import logs, projects
+from ..infrastructure.workers import WorkerCallError
 from .deps import load
 
 router = APIRouter(prefix="/api/studio", tags=["projects"])
@@ -70,6 +72,26 @@ async def patch_project(pid: str, body: ProjectPatch):
         for k in fields:
             setattr(p, k, getattr(body, k))
     return (await projects.mutate(pid, apply)).model_dump()
+
+
+class Arrange(BaseModel):
+    look: Look = "smooth"
+    seconds: float | None = Field(None, ge=1.2, le=20)      # for each picture; empty: as the style has it
+    beats: bool = False
+    ids: list[str] | None = None                            # only these shots
+
+
+@router.post("/projects/{pid}/arrange")
+async def arrange_shots(pid: str, body: Arrange):
+    """Transitions, camera and lengths in one style. No model and nothing outside; the answer is a proposal and saves no timeline."""
+    p = await load(pid)
+    used = {c.asset_id for c in [*p.timeline.video, *p.timeline.music] if c.asset_id}
+    try:
+        learned = await asset_app.look_again(pid, used)
+    except WorkerCallError as error:
+        raise HTTPException(502, f"The pictures could not be looked at: {error}")
+    timeline, notes = arrange(await load(pid), body.look, body.seconds, body.beats, body.ids)
+    return {"timeline": timeline.model_dump(), "notes": notes, "learned": learned}
 
 
 @router.delete("/projects/{pid}")

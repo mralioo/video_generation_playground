@@ -130,7 +130,7 @@ function Studio({ meta: meta0 }) {
   const ctx = project && {
     project, meta, patch, setProject, replaceProject, refresh, editTimeline, undo, redo,
     canUndo: hist.current.past.length > 0, canRedo: hist.current.future.length > 0,
-    run, startCrew, jobs, go, toast, clock: clockRef.current, getProject: () => projRef.current,
+    run, startCrew, flush, jobs, go, toast, clock: clockRef.current, getProject: () => projRef.current,
   };
   const page = route.page;
 

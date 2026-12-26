@@ -2,17 +2,24 @@
 
 function useUploader(ctx) {
   const { project, setProject, toast } = ctx;
-  return useCallback(async (fileList, extra) => {
-    const files = Array.from(fileList || []);
-    if (!files.length) return;
-    const form = new FormData();
-    files.forEach((f) => form.append("files", f));
-    if (extra && extra.origin) form.append("origin", extra.origin);
-    if (extra && extra.notes) form.append("notes", extra.notes);
-    try {
-      const p = await api(`/projects/${project.id}/assets`, { method: "POST", form });
-      setProject(p); toast(`${files.length} file${files.length > 1 ? "s" : ""} added`);
-    } catch (e) { toast(e.message, "err"); }
+  // In small parts, so that hundreds of pictures come in and one bad file does not lose the others. Gives back what came in.
+  return useCallback(async (fileList, extra, told) => {
+    const files = Array.from(fileList || []), had = new Set(ctx.getProject().assets.map((a) => a.id)), bad = [];
+    if (!files.length) return [];
+    let now = null;
+    for (let i = 0; i < files.length; i += 6) {
+      const part = files.slice(i, i + 6), form = new FormData();
+      part.forEach((f) => form.append("files", f));
+      if (extra && extra.origin) form.append("origin", extra.origin);
+      if (extra && extra.notes) form.append("notes", extra.notes);
+      try { now = await api(`/projects/${project.id}/assets`, { method: "POST", form }); setProject(now); }
+      catch (e) { bad.push(...part.map((f) => f.name)); if (bad.length === part.length) toast(e.message, "err"); }
+      told && told(Math.min(files.length, i + 6), files.length);
+    }
+    const fresh = now ? now.assets.filter((a) => !had.has(a.id)) : [];
+    if (fresh.length) toast(`${fresh.length} file${fresh.length > 1 ? "s" : ""} added`);
+    if (bad.length) toast(`Not added: ${bad.slice(0, 3).join(", ")}${bad.length > 3 ? ` and ${bad.length - 3} more` : ""}`, "err");
+    return fresh;
   }, [project.id]);
 }
 
@@ -85,7 +92,7 @@ function AssetInspector({ ctx, assetId, onClose }) {
   };
   const addToTimeline = () => {
     ctx.editTimeline((tl) => {
-      if (a.kind === "image" || a.kind === "video") tl.video.push({ id: uid("vc"), asset_id: a.id, color: "#0B0F19", duration: a.kind === "video" ? Math.min(a.duration || 5, 8) : 4, trim_in: 0, motion: a.kind === "image" ? "zoom_in" : "none", grade: null, transition: { type: tl.video.length ? "fade" : "cut", duration: tl.video.length ? 0.5 : 0 }, label: a.name, note: "" });
+      if (a.kind === "image" || a.kind === "video") tl.video.push(newShot(a, tl.video.length));
       else if (a.kind === "audio") (a.role === "music" ? tl.music : tl.voice).push({ id: uid("au"), asset_id: a.id, start: a.role === "music" ? 0 : totalDuration(project), duration: null, trim_in: 0, volume: a.role === "music" ? 0.35 : 1, fade_in: a.role === "music" ? 1 : 0, fade_out: a.role === "music" ? 2 : 0, duck: true, note: "" });
     });
     toast("Added to timeline");

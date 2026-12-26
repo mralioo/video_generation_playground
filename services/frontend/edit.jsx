@@ -57,6 +57,19 @@ function DirectorPanel({ ctx, clock }) {
   );
 }
 
+// Click on the picture: that is where the camera looks, and what a crop keeps.
+function FocusPicker({ project, asset, clip, onPick }) {
+  const f = clip.focus || (asset.meta && asset.meta.focus);
+  return (
+    <div>
+      <div className="focus" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onPick([(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height].map((x) => Math.round(clamp(x, 0, 1) * 1000) / 1000)); }}>
+        <img src={mediaUrl(project.id, asset.thumb)} alt="" draggable={false} />{f && <i style={{ left: f[0] * 100 + "%", top: f[1] * 100 + "%" }} />}
+      </div>
+      <div className="row hint">{clip.focus ? "The camera looks where you clicked." : f ? "The camera looks at the faces. Click to choose another place." : "Click where the camera should look."}<span className="grow" />{clip.focus && <button className="btn xs ghost" onClick={() => onPick(null)}>By itself</button>}</div>
+    </div>
+  );
+}
+
 function ClipInspector({ ctx, sel, setSel, clock }) {
   const { project, meta, editTimeline } = ctx;
   const E = meta.enums;
@@ -81,7 +94,7 @@ function ClipInspector({ ctx, sel, setSel, clock }) {
             {assetOpts(["image", "video"]).map(([v, l]) => <option key={v || "none"} value={v || ""}>{l}</option>)}
           </select>
         </Field>
-        {asset && <img src={mediaUrl(project.id, asset.thumb)} style={{ width: "100%", borderRadius: 6 }} />}
+        {asset && asset.kind === "image" ? <FocusPicker project={project} asset={asset} clip={c} onPick={(f) => set("focus", f)} /> : asset && <img src={mediaUrl(project.id, asset.thumb)} alt="" style={{ width: "100%", borderRadius: 6 }} />}
         {asset && asset.kind === "video" && <button className="btn sm" onClick={() => ctx.go("lab", { asset: asset.id })}><Icon name="scissors" size={12} />Open in Clip Lab (frames, range, AI adjust)</button>}
         {!asset && <Field label="Colour"><input type="color" value={c.color} onChange={(e) => set("color", e.target.value)} /></Field>}
         <div className="grid2" style={{ gap: 8 }}>
@@ -89,11 +102,13 @@ function ClipInspector({ ctx, sel, setSel, clock }) {
           {asset && asset.kind === "video" && <Field label={`Trim in (of ${asset.duration?.toFixed(1)}s)`}><Num value={c.trim_in} onChange={(v) => set("trim_in", Math.max(0, v || 0))} /></Field>}
         </div>
         <div className="grid2" style={{ gap: 8 }}>
-          <Field label="Motion"><Select value={c.motion} onChange={(v) => set("motion", v)} options={E.motions} /></Field>
+          <Field label="Camera"><Select value={c.motion} onChange={(v) => set("motion", v)} options={MOTION_NAMES} /></Field>
+          <Field label={`How far ${Math.round((c.motion_amount ?? 1) * 100)} %`}><input type="range" min="0" max="2" step="0.1" value={c.motion_amount ?? 1} onChange={(e) => set("motion_amount", Number(e.target.value))} /></Field>
+          <Field label="In the frame"><Select value={c.fit || "fill"} onChange={(v) => set("fit", v)} options={FIT_NAMES} /></Field>
           <Field label="Grade"><Select value={c.grade || ""} onChange={(v) => set("grade", v || null)} options={[["", `project (${project.style.grade})`], ...E.grades]} /></Field>
         </div>
         <div className="grid2" style={{ gap: 8 }}>
-          <Field label="Transition in"><Select value={c.transition.type} onChange={(v) => set("transition", { type: v, duration: v === "cut" ? 0 : (c.transition.duration || 0.5) })} options={E.transitions} /></Field>
+          <Field label="Transition in"><Select value={c.transition.type} onChange={(v) => set("transition", { type: v, duration: v === "cut" ? 0 : (c.transition.duration || 0.5) })} options={TRANSITION_GROUPS.flatMap(([, l]) => l)} /></Field>
           {c.transition.type !== "cut" && <Field label="Transition (s)"><Num value={c.transition.duration} onChange={(v) => set("transition", { ...c.transition, duration: Math.max(0.1, v || 0.5) })} /></Field>}
         </div>
         <Field label="Label"><input type="text" value={c.label} onChange={(e) => set("label", e.target.value)} /></Field>
@@ -145,14 +160,17 @@ function EditPage({ ctx }) {
   const { project, editTimeline, undo, redo, canUndo, canRedo, go } = ctx;
   const clock = ctx.clock;
   const [sel, setSel] = useState(null);
-  const [side, setSide] = useState(project.timeline.video.length ? "inspect" : "director");
+  const [side, setSide] = useState("style"), [view, setView] = useState("look"), [picks, setPicks] = useState(new Set());
+  const [board, setBoard] = useState(() => localStorage.getItem("studio:board") !== "timeline");
+  const show = (b) => { setBoard(b); localStorage.setItem("studio:board", b ? "board" : "timeline"); };
   const [binFilter, setBinFilter] = useState("all");
   const [binSel, setBinSel] = useState(null);
   const [pps, setPps] = useState(24);
   const upload = useUploader(ctx);
 
   clock.dur = totalDuration(project);
-  useEffect(() => { if (sel) setSide("inspect"); }, [sel && sel.id]);
+  useEffect(() => { if (sel && !board) setSide("inspect"); }, [sel && sel.id]);
+  useEffect(() => { if (sel && side === "director") setSide("inspect"); }, [sel && sel.id]);
 
   const fit = () => setPps(Math.max(4, Math.min(240, (window.innerWidth - 140) / Math.max(10, totalDuration(project) + 2))));
   useEffect(() => { fit(); }, [project.id]);
@@ -164,7 +182,7 @@ function EditPage({ ctx }) {
   };
   const addCard = () => {
     const id = uid("vc");
-    editTimeline((t) => t.video.push({ id, asset_id: null, color: project.style.palette[0] || "#0B0F19", duration: 3, trim_in: 0, motion: "none", grade: null, transition: { type: t.video.length ? "fade" : "cut", duration: t.video.length ? 0.5 : 0 }, label: "Colour card", note: "" }));
+    editTimeline((t) => t.video.push({ id, asset_id: null, color: project.style.palette[0] || "#0B0F19", duration: 3, trim_in: 0, motion: "none", motion_amount: 1, fit: "fill", focus: null, grade: null, transition: { type: t.video.length ? "fade" : "cut", duration: t.video.length ? 1 : 0 }, label: "Colour card", note: "" }));
     setSel({ track: "video", id });
   };
   const split = () => {
@@ -177,7 +195,12 @@ function EditPage({ ctx }) {
       c.duration = local; tl.video.splice(i + 1, 0, b);
     });
   };
-  const delSel = () => { if (!sel) return; editTimeline((t) => { t[sel.track] = t[sel.track].filter((x) => x.id !== sel.id); }); setSel(null); };
+  const delSel = () => {
+    const ids = picks.size && board ? picks : sel ? new Set([sel.id]) : null; if (!ids) return;
+    const track = sel ? sel.track : "video";
+    editTimeline((t) => { const old = clone(t); if (t.video[0]) t.video[0]._first = true; t[track] = t[track].filter((x) => !ids.has(x.id)); mended(t); if (track === "video") wordsFollow(old, t); });
+    setSel(null); setPicks(new Set());
+  };
   const autoVoice = () => {
     // lay voice-over clips from script sections back-to-back, aligned to section timing
     editTimeline((t) => {
@@ -230,11 +253,13 @@ function EditPage({ ctx }) {
 
       <div className="e-side">
         <div className="tabs">
-          <div className={"tab " + (side === "inspect" ? "on" : "")} onClick={() => setSide("inspect")}><Icon name="settings" size={13} />Inspector</div>
+          <div className={"tab " + (side === "style" ? "on" : "")} onClick={() => setSide("style")}><Icon name="palette" size={13} />Style</div>
+          <div className={"tab " + (side === "inspect" ? "on" : "")} onClick={() => setSide("inspect")}><Icon name="settings" size={13} />Shot</div>
           <div className={"tab " + (side === "director" ? "on" : "")} onClick={() => setSide("director")}><Icon name="brain" size={13} />Director</div>
           <div className={"tab " + (side === "asset" ? "on" : "")} onClick={() => setSide("asset")}><Icon name="image" size={13} />Asset</div>
         </div>
         <div className="scroll">
+          {side === "style" && <StylePanel ctx={ctx} clock={clock} picks={picks} setPicks={setPicks} view={view} setView={setView} />}
           {side === "inspect" && <ClipInspector ctx={ctx} sel={sel} setSel={setSel} clock={clock} />}
           {side === "director" && <DirectorPanel ctx={ctx} clock={clock} />}
           {side === "asset" && (binSel ? <div style={{ padding: 12 }}><AssetInspector ctx={ctx} assetId={binSel} onClose={() => setBinSel(null)} /></div> : <div className="empty hint">Select an asset in the bin.</div>)}
@@ -243,6 +268,7 @@ function EditPage({ ctx }) {
 
       <div className="e-tl">
         <div className="tl-bar">
+          <div className="pill-toggle"><button className={board ? "on" : ""} aria-pressed={board} onClick={() => show(true)}>Pictures</button><button className={board ? "" : "on"} aria-pressed={!board} onClick={() => show(false)}>Timeline</button></div>
           <button className="btn sm ghost" disabled={!canUndo} onClick={undo} title="Undo (Ctrl+Z)"><Icon name="undo" size={14} /></button>
           <button className="btn sm ghost" disabled={!canRedo} onClick={redo} title="Redo (Ctrl+Shift+Z)"><Icon name="redo" size={14} /></button>
           <span style={{ width: 1, height: 18, background: "var(--line)" }} />
@@ -252,12 +278,12 @@ function EditPage({ ctx }) {
           {hasVoices && <button className="btn sm" onClick={autoVoice} title="Place script voice-overs back-to-back"><Icon name="mic" size={13} />Lay voice-over</button>}
           <span className="grow" />
           <span className="hint mono">{fmtT(totalDuration(project))} · {project.timeline.video.length} shots</span>
-          <button className="btn sm ghost" onClick={() => setPps((p) => Math.max(4, p / 1.3))}><Icon name="zoomOut" size={14} /></button>
+          {!board && <><button className="btn sm ghost" onClick={() => setPps((p) => Math.max(4, p / 1.3))}><Icon name="zoomOut" size={14} /></button>
           <button className="btn sm ghost" onClick={fit}>Fit</button>
-          <button className="btn sm ghost" onClick={() => setPps((p) => Math.min(240, p * 1.3))}><Icon name="zoomIn" size={14} /></button>
+          <button className="btn sm ghost" onClick={() => setPps((p) => Math.min(240, p * 1.3))}><Icon name="zoomIn" size={14} /></button></>}
           <button className="btn sm primary" onClick={() => go("export")}><Icon name="download" size={13} />Render</button>
         </div>
-        <Timeline project={project} clock={clock} sel={sel} setSel={setSel} editTimeline={editTimeline} pps={pps} setPps={setPps} />
+        {board ? <Storyboard ctx={ctx} clock={clock} sel={sel} setSel={setSel} picks={picks} setPicks={setPicks} openStyle={(v) => { setSide("style"); if (v) setView(v); }} /> : <Timeline project={project} clock={clock} sel={sel} setSel={setSel} editTimeline={editTimeline} pps={pps} setPps={setPps} />}
       </div>
     </div>
   );

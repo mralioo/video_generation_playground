@@ -40,6 +40,7 @@ function Timeline({ project, clock, sel, setSel, editTimeline, pps, setPps }) {
       setDrag(null);
       if (Math.abs(dx) < 0.02) return;
       editTimeline((t) => {
+        const old = track === "video" ? clone(t) : null; if (old && t.video[0]) t.video[0]._first = true;
         const list = t[track]; const i = list.findIndex((c) => c.id === clip.id); if (i < 0) return;
         const c = list[i];
         if (mode === "resize") {
@@ -63,6 +64,7 @@ function Timeline({ project, clock, sel, setSel, editTimeline, pps, setPps }) {
         } else {
           c.start = Math.max(0, round1(c.start + dx));
         }
+        if (old) { mended(t); wordsFollow(old, t); }
       });
     };
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
@@ -78,7 +80,7 @@ function Timeline({ project, clock, sel, setSel, editTimeline, pps, setPps }) {
       if (track === "video" && (a.kind === "image" || a.kind === "video")) {
         const st = videoStarts(t);
         let j = st.findIndex((s, k) => at < s + t.video[k].duration / 2); if (j < 0) j = t.video.length;
-        t.video.splice(j, 0, { id: uid("vc"), asset_id: a.id, color: "#0B0F19", duration: a.kind === "video" ? round1(Math.min(a.duration || 5, 8)) : 4, trim_in: 0, motion: a.kind === "image" ? "zoom_in" : "none", grade: null, transition: { type: j ? "fade" : "cut", duration: j ? 0.5 : 0 }, label: a.name, note: "" });
+        t.video.splice(j, 0, newShot(a, j));
       } else if (track === "overlays" && a.kind === "image") {
         t.overlays.push({ id: uid("ov"), type: "image", start: at, duration: 4, text: "", asset_id: a.id, style: "title", position: "top_right", animation: "fade", color: null, scale: 1, note: "" });
       } else if ((track === "voice" || track === "music") && a.kind === "audio") {

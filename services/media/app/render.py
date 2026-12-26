@@ -1,9 +1,8 @@
 """
 FFmpeg renderer: Timeline → MP4.
 
-Pass 1  normalise every main-track clip into a segment (size, fps, grade, Ken Burns, trim)
-Pass 2  one filter graph: xfade chain over segments → overlays (drawtext / images)
-        + audio (voice, music with sidechain ducking) → H.264/AAC mp4
+compose.py makes every frame of the main track (camera, transitions, colours) and hands it to one ffmpeg, which lays
+titles and images over it, mixes the sound (voice, music that gives way to it) and writes H.264/AAC mp4.
 """
 from __future__ import annotations
 
@@ -14,8 +13,10 @@ from pathlib import Path
 from typing import Callable
 
 from studio_core import storage as store
-from studio_core.domain import Project, timeline_duration, video_starts
+from studio_core.domain import ASPECTS, Project, timeline_duration
 from studio_core.worker import WorkerError
+
+from . import compose
 
 FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -23,18 +24,6 @@ FONT_CANDIDATES = [
     "/Library/Fonts/Arial Bold.ttf",
     "C:/Windows/Fonts/arialbd.ttf",
 ]
-
-GRADE_FILTERS = {
-    "none": "",
-    "warm": "colorbalance=rs=0.06:gs=0.02:bs=-0.06,eq=saturation=1.08",
-    "cool": "colorbalance=rs=-0.05:bs=0.07,eq=saturation=0.95",
-    "mono": "hue=s=0,eq=contrast=1.08",
-    "cinematic": "eq=contrast=1.08:saturation=0.9:gamma=0.97,colorbalance=rs=0.03:bs=0.04:rh=0.04:bh=-0.03,vignette=PI/5",
-    "vivid": "eq=saturation=1.3:contrast=1.05",
-    "fade": "eq=contrast=0.88:brightness=0.03:saturation=0.85",
-    "noir": "hue=s=0,eq=contrast=1.35:brightness=-0.03,vignette=PI/4",
-}
-
 
 class RenderError(WorkerError):
     pass
@@ -58,86 +47,6 @@ def _hex(c: str | None, fallback: str = "#FFFFFF") -> str:
     if len(c) == 4:
         c = "#" + "".join(ch * 2 for ch in c[1:])
     return "0x" + c[1:]
-
-
-def _motion_expr(motion: str, frames: int) -> tuple[str, str, str]:
-    """zoompan z/x/y expressions. `on` = output frame index."""
-    n = max(frames - 1, 1)
-    p = f"(on/{n})"
-    cx, cy = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
-    if motion == "zoom_in":
-        return f"1+0.18*{p}", cx, cy
-    if motion == "zoom_out":
-        return f"1.18-0.18*{p}", cx, cy
-    if motion == "pan_left":
-        return "1.15", f"(iw-iw/zoom)*(1-{p})", cy
-    if motion == "pan_right":
-        return "1.15", f"(iw-iw/zoom)*{p}", cy
-    if motion == "pan_up":
-        return "1.15", cx, f"(ih-ih/zoom)*(1-{p})"
-    if motion == "pan_down":
-        return "1.15", cx, f"(ih-ih/zoom)*{p}"
-    if motion == "zoom_in_left":
-        return f"1+0.2*{p}", f"(iw-iw/zoom)*0.25", cy
-    if motion == "zoom_in_right":
-        return f"1+0.2*{p}", f"(iw-iw/zoom)*0.75", cy
-    return "1", cx, cy
-
-
-def _run(cmd: list[str], what: str) -> None:
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RenderError(f"{what} failed:\n{r.stderr[-1500:]}")
-
-
-def _segment(proj: Project, clip, idx: int, W: int, H: int, fps: int, tmp: Path) -> Path:
-    out = tmp / f"seg_{idx:03d}.mp4"
-    dur = clip.duration
-    frames = max(1, round(dur * fps))
-    grade = GRADE_FILTERS.get(clip.grade or proj.style.grade or "none", "")
-    asset = proj.asset(clip.asset_id)
-    enc = ["-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-r", str(fps)]
-
-    if asset is None:  # colour card
-        vf = grade or "null"
-        _run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
-              f"color=c={_hex(clip.color, '#0B0F19')}:s={W}x{H}:r={fps}:d={dur}", "-vf", vf, *enc, str(out)],
-             f"colour card {idx}")
-        return out
-
-    src = str(store.abs_path(proj.id, asset.path))
-    if asset.kind == "image":
-        z, x, y = _motion_expr(clip.motion, frames)
-        # over-scale 2x before zoompan to avoid sub-pixel jitter
-        chain = [
-            f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase",
-            f"crop={W * 2}:{H * 2}",
-            f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={W}x{H}:fps={fps}",
-        ]
-        if grade:
-            chain.append(grade)
-        chain.append("setsar=1")
-        _run(["ffmpeg", "-y", "-v", "error", "-i", src,
-              "-vf", ",".join(chain), "-frames:v", str(frames), *enc, str(out)], f"image clip {idx}")
-        return out
-
-    # video
-    avail = (asset.duration or dur) - clip.trim_in
-    pad = max(0.0, dur - avail)
-    chain = [
-        f"scale={W}:{H}:force_original_aspect_ratio=increase", f"crop={W}:{H}", f"fps={fps}",
-    ]
-    if clip.motion != "none":
-        z, x, y = _motion_expr(clip.motion, frames)
-        chain.append(f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={W}x{H}:fps={fps}")
-    if pad > 0:
-        chain.append(f"tpad=stop_mode=clone:stop_duration={pad + 0.1:.3f}")
-    if grade:
-        chain.append(grade)
-    chain.append("setsar=1")
-    _run(["ffmpeg", "-y", "-v", "error", "-ss", f"{clip.trim_in:.3f}", "-i", src,
-          "-vf", ",".join(chain), "-t", f"{dur:.3f}", *enc, str(out)], f"video clip {idx}")
-    return out
 
 
 # ── overlays ─────────────────────────────────────────────────────────────────
@@ -207,7 +116,6 @@ def render(proj: Project, quality: str = "draft", progress: Callable[[float, str
     if not tl.video:
         raise RenderError("Main track is empty — add clips or ask the director for a cut")
 
-    from studio_core.domain import ASPECTS
     W, H = ASPECTS.get(proj.settings.aspect, ASPECTS["16:9"])
     if quality == "draft":
         W, H = W // 2 // 2 * 2, H // 2 // 2 * 2
@@ -222,39 +130,15 @@ def render(proj: Project, quality: str = "draft", progress: Callable[[float, str
 
     with tempfile.TemporaryDirectory(prefix="studio_render_") as td:
         tmp = Path(td)
-        segs = []
-        for i, c in enumerate(tl.video):
-            progress(0.6 * i / len(tl.video), f"Preparing clip {i + 1}/{len(tl.video)}")
-            segs.append(_segment(proj, c, i, W, H, fps, tmp))
-
-        starts = video_starts(tl)
         total = timeline_duration(proj)
-        video_end = starts[-1] + tl.video[-1].duration
 
-        inputs: list[str] = []
-        for s in segs:
-            inputs += ["-i", str(s)]
-        fc: list[str] = []
-
-        # xfade chain
-        cur = "[0:v]"
-        for i in range(1, len(segs)):
-            c = tl.video[i]
-            nxt = f"[{i}:v]"
-            out = f"[vx{i}]"
-            overlap = starts[i - 1] + tl.video[i - 1].duration - starts[i]
-            if c.transition.type == "cut" or overlap <= 0.01:
-                fc.append(f"{cur}{nxt}concat=n=2:v=1:a=0{out}")
-            else:
-                fc.append(f"{cur}{nxt}xfade=transition={c.transition.type}:duration={overlap:.3f}:offset={starts[i]:.3f}{out}")
-            cur = out
-        # pad main track if overlays / voice run past the last clip
-        tail = max(0.0, total - video_end)
-        fc.append(f"{cur}tpad=stop_mode=clone:stop_duration={tail + 0.05:.3f},format=yuv420p[vbase]")
+        # the main track comes in as finished frames
+        inputs: list[str] = ["-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "pipe:0"]
+        fc: list[str] = ["[0:v]scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[vbase]"]
         cur = "[vbase]"
 
         # image overlays
-        n_in = len(segs)
+        n_in = 1
         for i, o in enumerate(tl.overlays):
             if o.type != "image":
                 continue
@@ -331,24 +215,34 @@ def render(proj: Project, quality: str = "draft", progress: Callable[[float, str
         script.write_text(";\n".join(fc), encoding="utf-8")
         crf = "23" if quality == "draft" else "18"
         preset = "veryfast" if quality == "draft" else "medium"
-        cmd = ["ffmpeg", "-y", "-v", "error", "-progress", "pipe:1", "-nostats", *inputs,
+        cmd = ["ffmpeg", "-y", "-v", "error", "-nostats", *inputs,
                "-filter_complex_script", str(script), "-map", "[vout]", "-map", "[aout]",
                "-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p", "-r", str(fps),
+               "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", f"{total:.3f}", str(out_path)]
-        progress(0.6, "Compositing")
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        assert proc.stdout
-        for line in proc.stdout:
-            if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
-                try:
-                    t = int(line.split("=")[1]) / 1_000_000
-                    progress(0.6 + 0.4 * min(1.0, t / max(total, 0.1)), f"Compositing {t:.1f}s / {total:.1f}s")
-                except ValueError:
-                    pass
-        err = proc.stderr.read() if proc.stderr else ""
-        if proc.wait() != 0:
+        progress(0.0, "Starting")
+        count, step = max(1, round(total * fps)), max(1, fps // 2)
+        log = tmp / "ffmpeg.log"
+        with log.open("wb") as err, subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err) as proc:
+            assert proc.stdin
+            try:
+                for k, frame in enumerate(compose.frames(proj, W, H, fps, total)):
+                    proc.stdin.write(frame.data if frame.flags.c_contiguous else frame.tobytes())
+                    if k % step == 0:
+                        progress(0.98 * k / count, f"{k / fps:.0f} of {total:.0f} seconds")
+                proc.stdin.close()
+            except (BrokenPipeError, ConnectionResetError):
+                pass                      # ffmpeg ended early: its log says why
+            except BaseException:
+                proc.kill()
+                proc.wait()
+                out_path.unlink(missing_ok=True)
+                raise
+            failed = proc.wait()
+        if failed:
+            out_path.unlink(missing_ok=True)
             (renders_dir / "last_error_graph.txt").write_text(";\n".join(fc), encoding="utf-8")
-            raise RenderError(f"ffmpeg composite failed:\n{err[-2000:]}")
+            raise RenderError(f"ffmpeg composite failed:\n{log.read_text(errors='replace')[-2000:]}")
 
     progress(1.0, "Done")
     return out_path
